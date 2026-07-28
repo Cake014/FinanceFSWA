@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <!-- U7: ピンチズームを許可(user-scalable=no を撤廃) -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LifeWealth Pro - 金融工学であなたの資産運用を</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <!-- ==================== APP ==================== -->
+    <div id="app-container" class="app-container hidden">
+
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="sidebar-logo">
+                <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="var(--accent-cyan)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+                <span>LifeWealth Pro</span>
+            </div>
+            <nav class="sidebar-nav" aria-label="メインナビゲーション">
+                <a href="#dashboard" class="nav-item active" data-section="dashboard"><span class="nav-icon" aria-hidden="true">🏠</span> <span class="nav-label">ダッシュボード</span></a>
+                <a href="#lifeplan" class="nav-item" data-section="lifeplan"><span class="nav-icon" aria-hidden="true">🗺️</span> <span class="nav-label">ライフプラン</span></a>
+                <a href="#simulator" class="nav-item" data-section="simulator"><span class="nav-icon" aria-hidden="true">📊</span> <span class="nav-label">シミュレーター</span></a>
+                <a href="#goals" class="nav-item" data-section="goals"><span class="nav-icon" aria-hidden="true">🎯</span> <span class="nav-label">目標管理</span></a>
+                <a href="#recommendations" class="nav-item" data-section="recommendations"><span class="nav-icon" aria-hidden="true">💡</span> <span class="nav-label">おすすめ投資</span></a>
+                <a href="#plan" class="nav-item" data-section="plan"><span class="nav-icon" aria-hidden="true">💎</span> <span class="nav-label">運用プラン</span></a>
+                <a href="#action" class="nav-item" data-section="action"><span class="nav-icon" aria-hidden="true">📋</span> <span class="nav-label">アクション</span></a>
+                <a href="#education" class="nav-item" data-section="education"><span class="nav-icon" aria-hidden="true">📚</span> <span class="nav-label">教科書</span></a>
+                <a href="#settings" class="nav-item" data-section="settings"><span class="nav-icon" aria-hidden="true">⚙️</span> <span class="nav-label">設定</span></a>
+            </nav>
+            <div class="sidebar-user-profile">
+                <div class="user-avatar" id="sidebar-avatar">U</div>
+                <div class="user-info">
+                    <div class="user-name" id="sidebar-name">ユーザー</div>
+                    <div class="user-stage" id="sidebar-stage">ステージ: -</div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main -->
+        <main class="main-content">
+            <header class="top-header">
+                <div class="header-title" id="header-title">ダッシュボード</div>
+                <div class="header-actions">
+                    <button class="btn btn-icon" id="btn-notifications" aria-label="通知を表示">🔔</button>
+                    <div class="stage-badge" id="header-stage-badge">🎓 学生</div>
+                </div>
+            </header>
+
+            <div class="sections-container">
+
+                <!-- Dashboard -->
+                <section id="section-dashboard" class="section-content active-section">
+                    <div id="next-best-action" class="next-best-action glass-panel hidden" role="region" aria-label="次のおすすめアクション"></div>
+
+                    <div id="inflation-alert" class="glass-panel alert-banner hidden mb-4" role="status">
+                        <div class="alert-icon" aria-hidden="true">⚠️</div>
+                        <div class="alert-content">
+                            <h4 class="alert-title">現金の持ちすぎに注意</h4>
+                            <p class="alert-message" id="inflation-alert-msg"></p>
+                        </div>
+                    </div>
+
+                    <div class="dashboard-grid">
+                        <div class="kpi-row">
+                            <div class="kpi-card glass-panel">
+                                <div class="kpi-title">総資産額</div>
+                                <div class="kpi-value highlight-cyan" id="kpi-total-assets">¥0</div>
+                                <div class="kpi-subtext">前月比: <span id="kpi-assets-delta" class="text-muted">—</span></div>
+                            </div>
+                            <div class="kpi-card glass-panel">
+                                <div class="kpi-title">今月の貯蓄率</div>
+                                <div class="kpi-value highlight-purple" id="kpi-savings-rate">0%</div>
+                                <div class="kpi-subtext">目標: <span id="kpi-target-savings">0%</span></div>
+                            </div>
+                            <div class="kpi-card glass-panel">
+                                <div class="kpi-title">FIRE達成率</div>
+                                <div class="kpi-value highlight-green" id="kpi-fire-progress">0%</div>
+                                <div class="kpi-subtext">目標まで: <span id="kpi-fire-remaining">¥0</span></div>
+                            </div>
+                            <div class="kpi-card glass-panel">
+                                <div class="kpi-title">ポートフォリオの<span class="term-inline">値動きの目安</span></div>
+                                <div class="kpi-value highlight-orange" id="kpi-risk-level">バランス型</div>
+                                <div class="kpi-subtext">年間の変動幅: <span id="kpi-volatility">0%</span></div>
+                            </div>
+                        </div>
+
+                        <div class="charts-row">
+                            <div class="chart-card glass-panel flex-2">
+                                <h3 class="card-title">収支バランス</h3>
+                                <div class="chart-container"><canvas id="incomeDonutChart"></canvas></div>
+                                <div class="chart-legend" id="incomeDonutLegend"></div>
+                            </div>
+                            <div class="card glass-panel flex-3">
+                                <h3 class="card-title">次のアクション <span class="badge badge-urgent">優先</span></h3>
+                                <div class="quick-actions-list" id="dashboard-quick-actions"></div>
+                                <button class="btn btn-outline full-width mt-4" onclick="app.navigateTo('action')">すべてのアクションを見る</button>
+                            </div>
+                        </div>
+
+                        <!-- 今月の入金記録 -->
+                        <div class="contribution-card glass-panel" id="contribution-card">
+                            <div class="flex-row justify-space-between align-center wrap gap-2 mb-2">
+                                <h3 class="card-title">今月の積立を記録</h3>
+                                <div class="text-sm text-muted">累計 積立額: <strong id="contrib-cumulative" class="text-green">¥0</strong></div>
+                            </div>
+                            <p class="text-sm text-muted mb-3" id="contrib-status"></p>
+                            <div class="flex-row gap-2 align-end wrap mb-1">
+                                <div class="input-group" style="flex:1; min-width:170px; margin-bottom:0;">
+                                    <label for="contrib-input">今月いくら積み立てた？（万円）</label>
+                                    <input type="number" id="contrib-input" data-unit="man" min="0" step="1" placeholder="例: 5">
+                                    <div class="unit-preview"></div>
+                                </div>
+                                <button class="btn btn-primary" id="btn-record-contrib">記録する</button>
+                            </div>
+                            <p class="text-xs text-muted mb-3">記録した額は投資資産に加算され、前月比やFIRE進捗に反映されます。</p>
+                            <div class="flex-row wrap gap-4">
+                                <div class="chart-container flex-2" style="height:160px; min-width:220px;"><canvas id="contribChart"></canvas></div>
+                                <div class="flex-1" style="min-width:170px;"><div class="text-xs text-muted mb-1">最近の記録</div><div id="contrib-history"></div></div>
+                            </div>
+                        </div>
+
+                        <div class="goals-row glass-panel">
+                            <h3 class="card-title">目標進捗ダイジェスト</h3>
+                            <div class="goals-digest-list" id="dashboard-goals-digest"></div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Simulator -->
+                <section id="section-simulator" class="section-content hidden">
+                    <div class="tabs-container">
+                        <div class="tabs-header" role="tablist">
+                            <button class="tab-btn active" data-tab="mc" role="tab">モンテカルロ・シミュレーション</button>
+                            <button class="tab-btn" data-tab="compound" role="tab">複利・積立</button>
+                            <button class="tab-btn" data-tab="withdrawal" role="tab">取り崩し(4%ルール)</button>
+                        </div>
+
+                        <div class="tab-content active" id="tab-mc">
+                            <div class="sim-layout">
+                                <div class="sim-controls glass-panel">
+                                    <h3>パラメータ設定</h3>
+                                    <div class="input-group"><label for="mc-initial">初期投資額（万円）</label><input type="number" id="mc-initial" value="100" min="0" step="10" data-unit="man"><div class="unit-preview"></div></div>
+                                    <div class="input-group"><label for="mc-monthly">毎月の積立額（万円）</label><input type="number" id="mc-monthly" value="5" min="0" step="1" data-unit="man"><div class="unit-preview"></div></div>
+                                    <div class="input-group"><label for="mc-years">シミュレーション期間（年）</label><input type="range" id="mc-years" min="5" max="50" value="30"><span class="range-val" id="mc-years-val">30年</span></div>
+                                    <div class="input-group"><label for="mc-return">期待リターン（年 %）</label><input type="number" id="mc-return" value="5.0" step="0.1"></div>
+                                    <div class="input-group"><label for="mc-volatility">想定リスク＝<span class="term-inline">変動幅</span>（年 %）</label><input type="number" id="mc-volatility" value="12.0" step="0.1"></div>
+                                    <button class="btn btn-primary full-width mt-4" id="btn-run-mc">シミュレーション実行（1000回）</button>
+                                </div>
+                                <div class="sim-results glass-panel">
+                                    <div class="sim-results-header">
+                                        <div class="result-stat"><span>中央値（50%）</span><h2 id="mc-res-median" class="text-cyan">¥---</h2></div>
+                                        <div class="result-stat"><span>好調時（75%）</span><h2 id="mc-res-top" class="text-green">¥---</h2></div>
+                                        <div class="result-stat"><span>不調時（5%）</span><h2 id="mc-res-worst" class="text-red">¥---</h2></div>
+                                    </div>
+                                    <div class="chart-container large-chart"><canvas id="mcChart"></canvas></div>
+                                    <p class="sim-note">※ 対数正規分布(幾何ブラウン運動)を仮定した乱数シミュレーションです。将来の運用成果を保証するものではありません。</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="tab-content hidden" id="tab-compound">
+                            <div class="sim-layout">
+                                <div class="sim-controls glass-panel">
+                                    <h3>複利の力</h3>
+                                    <div class="input-group"><label for="cmp-monthly">毎月の積立額（万円）</label><input type="range" id="cmp-monthly" min="1" max="30" value="5"><span class="range-val" id="cmp-monthly-val">5万円</span></div>
+                                    <div class="input-group"><label for="cmp-rate">想定利回り（年利 %）</label><input type="range" id="cmp-rate" min="0" max="15" value="5" step="0.1"><span class="range-val" id="cmp-rate-val">5.0%</span></div>
+                                    <div class="input-group"><label for="cmp-years">運用期間（年）</label><input type="range" id="cmp-years" min="1" max="50" value="20"><span class="range-val" id="cmp-years-val">20年</span></div>
+                                </div>
+                                <div class="sim-results glass-panel">
+                                    <h3 class="text-center mb-2">最終積立金額</h3>
+                                    <h1 class="text-center text-purple mb-1" id="cmp-total-result">¥0</h1>
+                                    <p class="text-center text-xs text-muted mb-4" id="cmp-principal"></p>
+                                    <div class="chart-container large-chart"><canvas id="cmpChart"></canvas></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="tab-content hidden" id="tab-withdrawal">
+                            <div class="sim-layout">
+                                <div class="sim-controls glass-panel">
+                                    <h3>取り崩し（出口戦略）</h3>
+                                    <div class="input-group"><label for="wd-initial">リタイア時資産（万円）</label><input type="number" id="wd-initial" value="3000" min="100" step="100" data-unit="man"><div class="unit-preview"></div></div>
+                                    <div class="input-group"><label for="wd-rate">取り崩し率（年 %）</label><input type="range" id="wd-rate" min="2" max="10" value="4" step="0.1"><span class="range-val" id="wd-rate-val">4.0%</span></div>
+                                    <div class="input-group"><label for="wd-inflation">インフレ率（年 %）</label><input type="range" id="wd-inflation" min="0" max="5" value="2" step="0.1"><span class="range-val" id="wd-inflation-val">2.0%</span></div>
+                                    <div class="input-group"><label for="wd-return">運用利回り（年 %）</label><input type="range" id="wd-return" min="0" max="10" value="3" step="0.1"><span class="range-val" id="wd-return-val">3.0%</span></div>
+                                </div>
+                                <div class="sim-results glass-panel">
+                                    <div class="wd-stats flex-row justify-space-between mb-4">
+                                        <div class="stat-box text-center"><p>初年度取り崩し額</p><h3 id="wd-first-year" class="text-cyan">¥0/年</h3><p class="sub-text" id="wd-monthly">(月 ¥0)</p></div>
+                                        <div class="stat-box text-center"><p>資産寿命</p><h3 id="wd-longevity" class="text-orange">-</h3></div>
+                                    </div>
+                                    <div class="chart-container large-chart"><canvas id="wdChart"></canvas></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Goals -->
+                <section id="section-goals" class="section-content hidden">
+                    <div class="flex-row justify-space-between align-center mb-4">
+                        <h2>目標管理</h2>
+                        <button class="btn btn-primary" id="btn-add-goal">＋ 新規目標追加</button>
+                    </div>
+                    <div class="goals-grid" id="goals-grid-container"></div>
+                </section>
+
+                <!-- Recommendations -->
+                <section id="section-recommendations" class="section-content hidden">
+                    <div class="flex-row justify-space-between align-center mb-4 wrap gap-2">
+                        <h2>おすすめ投資</h2>
+                        <div class="mode-toggle flex-row gap-2 align-center" role="radiogroup" aria-label="表示モード">
+                            <input type="radio" id="mode-beginner-radio" name="rec-ui-mode" value="beginner" checked class="sr-only">
+                            <label for="mode-beginner-radio" class="toggle-btn mode-btn active">初心者モード</label>
+                            <input type="radio" id="mode-pro-radio" name="rec-ui-mode" value="pro" class="sr-only">
+                            <label for="mode-pro-radio" class="toggle-btn mode-btn">プロモード</label>
+                        </div>
+                    </div>
+
+                    <div class="rec-beginner-banner glass-panel mb-4 mode-beginner">
+                        <div class="flex-row align-center gap-3">
+                            <span class="text-2xl" aria-hidden="true">🔰</span>
+                            <div>
+                                <h4 class="text-cyan">初心者向けおまかせ投資ガイド</h4>
+                                <p class="text-sm text-muted">リスク許容度に合わせた全世界分散型インデックス投資を中心とした、シンプルで手堅い運用プランです。</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="rec-layout">
+                        <div class="rec-portfolio glass-panel">
+                            <h3>推奨ポートフォリオ（<span id="rec-risk-profile">計算中</span>）<span class="tag-model">モデル配分</span></h3>
+                            <div class="flex-row wrap">
+                                <div class="chart-container flex-1"><canvas id="portfolioDonutChart"></canvas></div>
+                                <div class="portfolio-legend flex-1" id="portfolio-legend"></div>
+                            </div>
+
+                            <!-- 初心者モード: 星＋平易説明 -->
+                            <div class="rec-beginner-detail mode-beginner mt-4" id="rec-beginner-detail"></div>
+
+                            <!-- プロモード: 指標＋効率的フロンティア -->
+                            <div class="risk-dashboard mt-6 mode-pro hidden">
+                                <h4>高度リスク指標（金融工学）</h4>
+                                <div class="risk-metrics flex-row wrap gap-4 mt-2">
+                                    <div class="metric-box"><p>期待リターン(年)</p><h3 id="risk-return" class="text-green">0%</h3></div>
+                                    <div class="metric-box"><p>リスク(変動)</p><h3 id="risk-vol" class="text-cyan">0%</h3></div>
+                                    <div class="metric-box"><p>VaR 95%</p><h3 id="risk-var" class="text-red">0%</h3></div>
+                                    <div class="metric-box"><p>シャープレシオ</p><h3 id="risk-sharpe" class="text-cyan">0.00</h3></div>
+                                </div>
+                                <div class="frontier-wrap mt-4">
+                                    <h4 class="text-sm">効率的フロンティア（ランダム配分の分布とあなたの位置）</h4>
+                                    <div class="chart-container medium-chart"><canvas id="frontierChart"></canvas></div>
+                                    <p class="sim-note">※ 厳密な最適化ではなく、多数のランダム配分をサンプリングして分布を示したものです。</p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="rec-products">
+                            <h3>おすすめ投資商品</h3>
+                            <div class="products-list" id="products-list"></div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Plan (趣向診断→具体プラン) -->
+                <section id="section-plan" class="section-content hidden">
+                    <div class="flex-row justify-space-between align-center wrap gap-2 mb-4">
+                        <div><h2>あなたの運用プラン</h2><p class="text-muted text-sm">趣向診断から、具体的な商品と毎月の金額を算出します。</p></div>
+                        <button class="btn btn-outline" id="btn-plan-redo">🔄 診断をやり直す</button>
+                    </div>
+
+                    <div id="plan-empty" class="empty-state glass-panel">
+                        <div class="empty-icon" aria-hidden="true">💎</div>
+                        <p>まだ診断を受けていません。5つの質問で、あなた向けの具体的な運用プランを作成します。</p>
+                        <button class="btn btn-primary mt-3" id="btn-open-pref-quiz">趣向診断を受ける</button>
+                    </div>
+
+                    <div id="plan-result" class="hidden">
+                        <div class="glass-panel mb-4">
+                            <p id="plan-summary" class="mb-3"></p>
+                            <div class="flex-row gap-2 align-end wrap">
+                                <div class="input-group" style="max-width:220px; margin-bottom:0;"><label for="plan-monthly-input">毎月の積立額（万円）</label><input type="number" id="plan-monthly-input" data-unit="man" min="0" step="1"><div class="unit-preview"></div></div>
+                                <button class="btn btn-outline" id="btn-plan-apply">金額を反映</button>
+                            </div>
+                        </div>
+
+                        <div class="plan-layout">
+                            <div class="glass-panel">
+                                <h3 class="card-title">配分と毎月の内訳</h3>
+                                <div class="flex-row wrap gap-3 align-center">
+                                    <div class="chart-container flex-1" style="min-width:200px;"><canvas id="planDonutChart"></canvas></div>
+                                    <div class="plan-products flex-2" id="plan-products" style="min-width:260px;"></div>
+                                </div>
+                            </div>
+                            <div class="glass-panel">
+                                <h3 class="card-title">この配分の指標</h3>
+                                <div class="risk-metrics flex-row wrap gap-3">
+                                    <div class="metric-box"><p>期待リターン(年)</p><h3 id="plan-exp-return" class="text-green">-</h3></div>
+                                    <div class="metric-box"><p>想定変動</p><h3 id="plan-exp-vol" class="text-cyan">-</h3></div>
+                                    <div class="metric-box"><p><span class="term-inline">VaR</span> 95%</p><h3 id="plan-exp-var" class="text-red">-</h3></div>
+                                </div>
+                                <h3 class="card-title mt-4">20年後の見通し（試算）</h3>
+                                <div class="flex-row wrap gap-3 mb-2">
+                                    <div class="metric-box"><p>中央値</p><h3 id="plan-proj-median" class="text-cyan" style="font-size:1.05rem">-</h3></div>
+                                    <div class="metric-box"><p>だいたいの範囲</p><h3 id="plan-proj-range" class="text-muted" style="font-size:.85rem">-</h3></div>
+                                    <div class="metric-box"><p>投入元本</p><h3 id="plan-proj-principal" style="font-size:.95rem">-</h3></div>
+                                </div>
+                                <div class="chart-container" style="height:190px;"><canvas id="planProjChart"></canvas></div>
+                            </div>
+                        </div>
+
+                        <div class="glass-panel mt-4">
+                            <h3 class="card-title">なぜこの配分？</h3>
+                            <ul id="plan-narrative" class="plan-narrative"></ul>
+                            <p class="sim-note mt-2">※ 一般的な前提に基づくモデル配分の概算であり、特定商品の推奨や投資助言ではありません。最終的な投資判断はご自身の責任で行ってください。</p>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Education -->
+                <section id="section-education" class="section-content hidden">
+                    <div class="edu-layout">
+                        <div class="edu-path glass-panel flex-2">
+                            <h3>ラーニングパス</h3>
+                            <div class="edu-tiers" id="edu-tiers"></div>
+                        </div>
+                        <div class="edu-sidebar flex-1 flex-col gap-4">
+                            <div class="glass-panel"><h3>💡 あなたへのオススメ</h3><div id="edu-recommended"></div></div>
+                            <div class="glass-panel">
+                                <h3>金融用語集</h3>
+                                <label for="glossary-search" class="sr-only">用語を検索</label>
+                                <input type="text" id="glossary-search" class="full-width mb-2" placeholder="用語を検索...">
+                                <div class="glossary-list" id="glossary-list"></div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Life Plan -->
+                <section id="section-lifeplan" class="section-content hidden">
+                    <div class="lifeplan-layout">
+                        <div class="lifeplan-events glass-panel flex-1">
+                            <div class="flex-row justify-space-between align-center mb-4">
+                                <h3>ライフイベント</h3>
+                                <button class="btn btn-outline btn-sm" id="btn-add-event">＋ 追加</button>
+                            </div>
+                            <div class="event-presets mb-4 flex-row wrap gap-2" id="event-presets">
+                                <button class="badge preset-badge" data-event="marriage">結婚</button>
+                                <button class="badge preset-badge" data-event="child">出産</button>
+                                <button class="badge preset-badge" data-event="house">住宅購入</button>
+                                <button class="badge preset-badge" data-event="job_change">転職</button>
+                            </div>
+                            <div class="events-list" id="events-list"></div>
+                        </div>
+                        <div class="lifeplan-chart glass-panel flex-2">
+                            <h3>資産推移とイベントの影響</h3>
+                            <p class="text-xs text-muted mb-2">あなたの月々の貯蓄額と、選択中ポートフォリオの期待リターンで試算しています。</p>
+                            <div class="chart-container large-chart"><canvas id="lifePlanChart"></canvas></div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Action -->
+                <section id="section-action" class="section-content hidden">
+                    <div class="glass-panel action-header mb-6">
+                        <h2>あなたのアクションプラン</h2>
+                        <p class="text-muted" id="action-stage-desc">現在のライフステージに基づいたToDoリストです。</p>
+                        <div class="progress-bar mt-4"><div class="progress-fill highlight-bg-cyan" id="action-progress-fill" style="width:0%"></div></div>
+                        <p class="text-right mt-2 text-sm"><span id="action-progress-text">0/0</span> 完了</p>
+                    </div>
+                    <div class="action-lists-container flex-col gap-4" id="action-lists-container"></div>
+                </section>
+
+                <!-- Settings -->
+                <section id="section-settings" class="section-content hidden">
+                    <div class="settings-layout">
+                        <div class="glass-panel max-w-md mx-auto">
+                            <h2 class="mb-4">設定・プロフィール</h2>
+
+                            <div class="settings-group">
+                                <h3>ユーザー情報</h3>
+                                <div class="input-group mb-3"><label for="set-name">お名前</label><input type="text" id="set-name"></div>
+                                <div class="input-group mb-3"><label for="set-age">年齢</label><input type="number" id="set-age" min="15" max="100"></div>
+                                <div class="input-group"><label for="set-lifestage">ライフステージ（手動上書き）</label>
+                                    <select id="set-lifestage">
+                                        <option value="auto">自動判別</option>
+                                        <option value="student">学生 (15-22)</option>
+                                        <option value="new_adult">新社会人 (22-27)</option>
+                                        <option value="career">キャリア形成期 (27-35)</option>
+                                        <option value="partner">パートナーシップ期 (25-40)</option>
+                                        <option value="parent">子育て期 (28-50)</option>
+                                        <option value="senior_career">キャリア充実期 (40-55)</option>
+                                        <option value="pre_retire">プレリタイア期 (50-65)</option>
+                                        <option value="retire">リタイア期 (60+)</option>
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="settings-group mt-6">
+                                <h3>資産・支出</h3>
+                                <div class="input-group mb-3"><label for="set-cash">現金・預金（万円）</label><input type="number" id="set-cash" min="0" step="1" data-unit="man"><div class="unit-preview"></div></div>
+                                <div class="input-group mb-3"><label for="set-invest">投資資産（万円）</label><input type="number" id="set-invest" min="0" step="1" data-unit="man"><div class="unit-preview"></div></div>
+                                <div class="input-group"><label for="set-expense">毎月の生活費（万円）</label><input type="number" id="set-expense" min="0" step="1" data-unit="man"><div class="unit-preview"></div></div>
+                            </div>
+
+                            <div class="settings-group mt-6">
+                                <h3>データ管理</h3>
+                                <p class="privacy-note text-xs text-muted mb-3">🔒 データはこのブラウザ内にのみ保存され、外部サーバーには送信されません。端末の乗り換えやバックアップには「書き出し」をご利用ください。</p>
+                                <div class="flex-row gap-2 mb-2">
+                                    <button class="btn btn-outline flex-1" id="btn-export">📤 データを書き出す</button>
+                                    <button class="btn btn-outline flex-1" id="btn-import">📥 読み込む</button>
+                                    <input type="file" id="import-file" accept="application/json,.json" class="sr-only">
+                                </div>
+                                <button class="btn btn-primary full-width mb-2" id="btn-restart-onboarding">オンボーディングをやり直す</button>
+                                <button class="btn btn-danger full-width" id="btn-reset-data">すべてのデータを削除（リセット）</button>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+            </div>
+        </main>
+
+        <!-- Mobile Bottom Nav -->
+        <nav class="mobile-nav" aria-label="モバイルナビゲーション">
+            <a href="#dashboard" class="mobile-nav-item active" data-section="dashboard" aria-label="ダッシュボード">🏠</a>
+            <a href="#simulator" class="mobile-nav-item" data-section="simulator" aria-label="シミュレーター">📊</a>
+            <a href="#goals" class="mobile-nav-item" data-section="goals" aria-label="目標管理">🎯</a>
+            <a href="#action" class="mobile-nav-item" data-section="action" aria-label="アクション">📋</a>
+            <a href="#menu" class="mobile-nav-item" id="mobile-menu-btn" aria-label="メニューを開く">☰</a>
+        </nav>
+    </div>
+
+    <!-- ==================== ONBOARDING ==================== -->
+    <div id="onboarding-overlay" class="onboarding-overlay">
+        <div class="onboarding-card glass-panel">
+            <div class="onboarding-header">
+                <h2>LifeWealth Pro</h2>
+                <div class="onboarding-progress">
+                    <div class="progress-bar"><div class="progress-fill highlight-bg-cyan" id="ob-progress-fill" style="width:14%"></div></div>
+                    <div class="step-counter text-sm mt-2 text-center">Step <span id="ob-step-num">1</span> of 7</div>
+                </div>
+            </div>
+
+            <div class="onboarding-body" id="onboarding-body">
+
+                <div class="ob-step active" id="ob-step-1">
+                    <h3>基本情報を教えてください</h3>
+                    <p class="text-muted mb-4">最適な金融プランをご提案するための第一歩です。</p>
+                    <div class="input-group"><label for="ob-name">お名前（ニックネーム可）</label><input type="text" id="ob-name" placeholder="例: ヤマダ"></div>
+                    <div class="input-group"><label for="ob-age">年齢</label><input type="number" id="ob-age" placeholder="例: 30" min="15" max="100"></div>
+                    <p class="privacy-note text-xs text-muted mt-4">🔒 入力内容はこのブラウザ内だけに保存されます。外部には送信されません。</p>
+                </div>
+
+                <div class="ob-step hidden" id="ob-step-2">
+                    <h3>ライフステージの確認</h3>
+                    <p class="text-muted mb-4">年齢から自動判定しました。違う場合は修正できます。</p>
+                    <div class="stage-card text-center p-6 glass-panel">
+                        <h1 class="text-4xl mb-2" id="ob-stage-icon">💼</h1>
+                        <h2 class="text-cyan mb-2" id="ob-stage-name">キャリア形成期</h2>
+                        <p id="ob-stage-desc">積極的資産拡大のフェーズです。</p>
+                    </div>
+                    <div class="input-group mt-4"><label for="ob-stage-override">変更する場合は選択</label>
+                        <select id="ob-stage-override">
+                            <option value="auto">そのまま（自動判定）</option>
+                            <option value="student">学生 (15-22)</option>
+                            <option value="new_adult">新社会人 (22-27)</option>
+                            <option value="career">キャリア形成期 (27-35)</option>
+                            <option value="partner">パートナーシップ期 (25-40)</option>
+                            <option value="parent">子育て期 (28-50)</option>
+                            <option value="senior_career">キャリア充実期 (40-55)</option>
+                            <option value="pre_retire">プレリタイア期 (50-65)</option>
+                            <option value="retire">リタイア期 (60+)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="ob-step hidden" id="ob-step-3">
+                    <h3>ご家族について</h3>
+                    <div class="input-group"><label for="ob-partner">配偶者・パートナー</label>
+                        <select id="ob-partner"><option value="single">独身</option><option value="married">配偶者・パートナーあり</option></select>
+                    </div>
+                    <div class="input-group mt-4"><label for="ob-children">お子様の人数</label><input type="number" id="ob-children" value="0" min="0" max="10"></div>
+                </div>
+
+                <div class="ob-step hidden" id="ob-step-4">
+                    <h3>収入について</h3>
+                    <p class="text-muted mb-4">毎月の<strong>手取り（振込額）</strong>を登録します。月額固定と時給制を同時に登録できます。</p>
+                    <div class="income-section mb-6">
+                        <div class="flex-row justify-space-between align-center mb-3"><h4 class="text-cyan">💼 月額固定収入</h4><button class="btn btn-outline btn-sm" id="btn-add-income" type="button">＋ 追加</button></div>
+                        <p class="text-xs text-muted mb-3">正社員・契約・年金・不動産など、毎月ほぼ定額の手取り収入。</p>
+                        <div id="ob-income-list" class="flex-col gap-3">
+                            <div class="income-entry glass-panel p-3">
+                                <div class="flex-row gap-2 align-center">
+                                    <select class="ob-inc-type flex-1" aria-label="収入種別">
+                                        <option value="salary">給与（正社員・契約）</option><option value="side">副業</option>
+                                        <option value="pension">年金</option><option value="realestate">不動産収入</option><option value="other">その他</option>
+                                    </select>
+                                    <input type="number" class="ob-inc-amount flex-2" data-unit="man" placeholder="月の手取り" step="1" min="0" aria-label="月額手取り(万円)">
+                                </div>
+                                <div class="unit-preview"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="income-section">
+                        <div class="flex-row justify-space-between align-center mb-3"><h4 class="text-purple">⏰ 時給制・シフト制収入</h4><button class="btn btn-outline btn-sm" id="btn-add-hourly" type="button">＋ 追加</button></div>
+                        <p class="text-xs text-muted mb-3">アルバイト・パート・フリーランスなど。複数あればそれぞれ追加。</p>
+                        <div id="ob-hourly-list" class="flex-col gap-3"></div>
+                    </div>
+                    <div class="income-summary glass-panel p-3 mt-4">
+                        <div class="flex-row justify-space-between align-center"><span class="text-sm font-bold">合計月収（手取り概算）:</span><span class="text-lg text-cyan font-bold" id="income-total-display">¥0</span></div>
+                    </div>
+                </div>
+
+                <div class="ob-step hidden" id="ob-step-5">
+                    <h3>資産と支出</h3>
+                    <p class="text-muted mb-4">現金と投資を分けて入力してください（インフレ警告の判定に使います）。</p>
+                    <div class="input-group"><label for="ob-expense">毎月の生活費（万円）</label><input type="number" id="ob-expense" placeholder="例: 20" step="1" min="0" data-unit="man"><div class="unit-preview"></div></div>
+                    <div class="input-group mt-4"><label for="ob-cash">現金・預金（万円）</label><input type="number" id="ob-cash" placeholder="例: 150" step="10" min="0" data-unit="man"><div class="unit-preview"></div></div>
+                    <div class="input-group mt-4"><label for="ob-invest">投資資産（万円）</label><input type="number" id="ob-invest" placeholder="例: 350" step="10" min="0" data-unit="man"><div class="unit-preview"></div></div>
+                    <div class="input-group mt-4"><label for="ob-debt">負債・ローン残高（万円）</label><input type="number" id="ob-debt" value="0" step="10" min="0" data-unit="man"><div class="unit-preview"></div></div>
+                </div>
+
+                <div class="ob-step hidden" id="ob-step-6">
+                    <h3>リスク許容度チェック</h3>
+                    <p class="text-muted mb-4">直感で答えてください。</p>
+                    <div class="quiz-question mb-6">
+                        <p class="block mb-2 font-bold">Q1. 100万円が暴落で80万円に減ったら？</p>
+                        <div class="radio-group flex-col gap-2">
+                            <div class="radio-option"><input type="radio" id="ob-q1-1" name="ob-q1" value="1"><label for="ob-q1-1" class="radio-label">すべて売却して預金に戻す</label></div>
+                            <div class="radio-option"><input type="radio" id="ob-q1-2" name="ob-q1" value="2"><label for="ob-q1-2" class="radio-label">一部売却して様子を見る</label></div>
+                            <div class="radio-option"><input type="radio" id="ob-q1-3" name="ob-q1" value="3" checked><label for="ob-q1-3" class="radio-label">そのまま何もしない</label></div>
+                            <div class="radio-option"><input type="radio" id="ob-q1-4" name="ob-q1" value="4"><label for="ob-q1-4" class="radio-label">買い増しのチャンスと考える</label></div>
+                        </div>
+                    </div>
+                    <div class="quiz-question mb-6">
+                        <p class="block mb-2 font-bold">Q2. 投資の主な目的は？</p>
+                        <div class="radio-group flex-col gap-2">
+                            <div class="radio-option"><input type="radio" id="ob-q2-1" name="ob-q2" value="1"><label for="ob-q2-1" class="radio-label">元本を減らさず少し増えれば良い</label></div>
+                            <div class="radio-option"><input type="radio" id="ob-q2-2" name="ob-q2" value="2"><label for="ob-q2-2" class="radio-label">インフレに負けない程度に増やす</label></div>
+                            <div class="radio-option"><input type="radio" id="ob-q2-3" name="ob-q2" value="3" checked><label for="ob-q2-3" class="radio-label">市場平均レベルのリターンを狙う</label></div>
+                            <div class="radio-option"><input type="radio" id="ob-q2-4" name="ob-q2" value="4"><label for="ob-q2-4" class="radio-label">リスクを取って最大限増やす</label></div>
+                        </div>
+                    </div>
+                    <div class="quiz-question mb-6">
+                        <p class="block mb-2 font-bold">Q3. 投資期間はどのくらい？</p>
+                        <div class="radio-group flex-col gap-2">
+                            <div class="radio-option"><input type="radio" id="ob-q3-1" name="ob-q3" value="1"><label for="ob-q3-1" class="radio-label">3年以内（すぐ使う予定）</label></div>
+                            <div class="radio-option"><input type="radio" id="ob-q3-2" name="ob-q3" value="2"><label for="ob-q3-2" class="radio-label">5年程度</label></div>
+                            <div class="radio-option"><input type="radio" id="ob-q3-3" name="ob-q3" value="3" checked><label for="ob-q3-3" class="radio-label">10年程度</label></div>
+                            <div class="radio-option"><input type="radio" id="ob-q3-4" name="ob-q3" value="4"><label for="ob-q3-4" class="radio-label">20年以上（老後など長期）</label></div>
+                        </div>
+                    </div>
+                    <div class="quiz-question">
+                        <p class="block mb-2 font-bold">Q4. 資産が半分になっても耐えられる？</p>
+                        <div class="radio-group flex-col gap-2">
+                            <div class="radio-option"><input type="radio" id="ob-q4-1" name="ob-q4" value="1"><label for="ob-q4-1" class="radio-label">絶対に無理。夜も眠れない</label></div>
+                            <div class="radio-option"><input type="radio" id="ob-q4-2" name="ob-q4" value="2"><label for="ob-q4-2" class="radio-label">少し不安だが耐える</label></div>
+                            <div class="radio-option"><input type="radio" id="ob-q4-3" name="ob-q4" value="3" checked><label for="ob-q4-3" class="radio-label">長期投資ならあり得ること</label></div>
+                            <div class="radio-option"><input type="radio" id="ob-q4-4" name="ob-q4" value="4"><label for="ob-q4-4" class="radio-label">むしろ追加で投資する</label></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="ob-step hidden" id="ob-step-7">
+                    <h3>目標設定（複数選択可）</h3>
+                    <div class="goals-selection grid-cols-2 gap-4" id="ob-goals-grid">
+                        <div class="goal-item"><input type="checkbox" id="ob-goal-fire" value="fire"><label for="ob-goal-fire" class="goal-check-card"><span class="card-content">🏖️ FIRE達成</span></label></div>
+                        <div class="goal-item"><input type="checkbox" id="ob-goal-education" value="education"><label for="ob-goal-education" class="goal-check-card"><span class="card-content">🎓 教育費</span></label></div>
+                        <div class="goal-item"><input type="checkbox" id="ob-goal-house" value="house"><label for="ob-goal-house" class="goal-check-card"><span class="card-content">🏠 住宅購入</span></label></div>
+                        <div class="goal-item"><input type="checkbox" id="ob-goal-retirement" value="retirement"><label for="ob-goal-retirement" class="goal-check-card"><span class="card-content">🌅 老後資金</span></label></div>
+                        <div class="goal-item"><input type="checkbox" id="ob-goal-defense" value="defense"><label for="ob-goal-defense" class="goal-check-card"><span class="card-content">🛡️ 資産防衛</span></label></div>
+                    </div>
+                </div>
+
+            </div>
+
+            <div class="onboarding-footer flex-row justify-space-between mt-6">
+                <button class="btn btn-outline" id="btn-ob-prev" disabled>戻る</button>
+                <button class="btn btn-primary" id="btn-ob-next">次へ</button>
+                <button class="btn btn-primary highlight-bg-cyan hidden" id="btn-ob-finish">はじめる</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal -->
+    <div id="modal-container" class="modal-container hidden" role="dialog" aria-modal="true" aria-hidden="true">
+        <div class="modal-content glass-panel">
+            <button class="modal-close" id="modal-close-btn" aria-label="閉じる">×</button>
+            <div id="modal-body"></div>
+        </div>
+    </div>
+
+    <!-- Mobile Menu -->
+    <div id="mobile-menu-overlay" class="mobile-menu-overlay hidden">
+        <div class="mobile-menu-content glass-panel">
+            <button class="modal-close" id="mobile-menu-close" aria-label="メニューを閉じる">×</button>
+            <h2>メニュー</h2>
+            <div class="mobile-menu-links flex-col gap-4 mt-6">
+                <a href="#dashboard" class="mobile-menu-link">🏠 ダッシュボード</a>
+                <a href="#simulator" class="mobile-menu-link">📊 シミュレーター</a>
+                <a href="#goals" class="mobile-menu-link">🎯 目標管理</a>
+                <a href="#recommendations" class="mobile-menu-link">💡 おすすめ投資</a>
+                <a href="#plan" class="mobile-menu-link">💎 運用プラン</a>
+                <a href="#education" class="mobile-menu-link">📚 教科書</a>
+                <a href="#lifeplan" class="mobile-menu-link">🗺️ ライフプラン</a>
+                <a href="#action" class="mobile-menu-link">📋 アクション</a>
+                <a href="#settings" class="mobile-menu-link">⚙️ 設定</a>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+    <script src="app.js"></script>
+</body>
+</html>
