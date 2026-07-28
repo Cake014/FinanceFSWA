@@ -11,7 +11,7 @@
 
 /* ==================== 0. CONFIG & CONSTANTS ==================== */
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 const STORAGE_KEY = 'lifewealthData';
 const STORAGE_KEY_BAK = 'lifewealthData.bak';
 const STORAGE_KEY_TRASH = 'lifewealthData.trash';
@@ -248,16 +248,20 @@ const defaultState = {
     cash: 150,           // 万円: 現金・預金
     investments: 350,    // 万円: 投資資産
     debts: 0,            // 万円
+    debtRate: 0.02,      // 負債の年利(既定2%: 住宅ローン想定)
     riskTolerance: { score: 8, level: 'balanced' },
     withdrawalRate: 0.04,
     assumptions: { riskFree: 0.001, inflation: 0.02 },
     goals: [],
     lifeEvents: [],
-    actionItems: [],
+    actionItems: [],       // (v3以前) → tasks へ移行
+    tasks: [],             // { id,title,why,how,priority,due,status,category,recurrence,auto,sourceKey }
+    dismissedTaskKeys: [], // 自動タスクの再生成を防ぐ
     assetHistory: [],      // { ym, total(万円) }
     contributions: [],     // { ym, amount(万円) } 今月いくら積み立てたか
     preferences: null,     // 趣向診断の結果 { effort, theme, fx, gold, purpose }
     planMonthly: null,     // プラン算出に使う毎月の積立額(万円)
+    marketApiKey: '',      // 任意: 株価指数用の各自のAPIキー(このブラウザにのみ保存)
     onboardingComplete: false,
     uiMode: 'beginner'
 };
@@ -273,6 +277,21 @@ function migrate(obj) {
         }
         // 旧: incomes に withholding/soleProprietor フラグ → 手取り前提のため無視(残ってもOK)
     }
+    // v3 → v4: actionItems を tasks へ移行
+    if (s.schemaVersion == null || s.schemaVersion < 4) {
+        if (!Array.isArray(s.tasks)) s.tasks = [];
+        if (Array.isArray(s.actionItems) && s.actionItems.length && s.tasks.length === 0) {
+            s.tasks = s.actionItems.map(a => ({
+                id: a.id || ('task_' + Math.random().toString(36).slice(2, 9)),
+                title: a.title || '', why: a.why || '', how: a.how || '',
+                priority: 2, due: null, status: a.completed ? 'done' : 'open',
+                category: 'foundation', recurrence: 'none', auto: false, sourceKey: null
+            }));
+        }
+        if (typeof s.debtRate !== 'number') s.debtRate = 0.02;
+        if (typeof s.marketApiKey !== 'string') s.marketApiKey = '';
+        if (!Array.isArray(s.dismissedTaskKeys)) s.dismissedTaskKeys = [];
+    }
     s.schemaVersion = SCHEMA_VERSION;
     return s;
 }
@@ -282,9 +301,10 @@ function normalize(s) {
     out.profile = Object.assign({}, defaultState.profile, s.profile || {});
     out.riskTolerance = Object.assign({}, defaultState.riskTolerance, s.riskTolerance || {});
     out.assumptions = Object.assign({}, defaultState.assumptions, s.assumptions || {});
-    ['incomes', 'hourlyIncomes', 'goals', 'lifeEvents', 'actionItems', 'assetHistory', 'contributions'].forEach(k => {
+    ['incomes', 'hourlyIncomes', 'goals', 'lifeEvents', 'actionItems', 'assetHistory', 'contributions', 'tasks', 'dismissedTaskKeys'].forEach(k => {
         if (!Array.isArray(out[k])) out[k] = [];
     });
+    if (typeof out.marketApiKey !== 'string') out.marketApiKey = '';
     if (!Array.isArray(out.incomes) || out.incomes.length === 0) out.incomes = clone(defaultState.incomes);
     return out;
 }
@@ -970,11 +990,12 @@ function renderDashboard() {
         }
     }
 
-    // Next Best Action
-    generateActionItems();
+    // Next Best Action (タスクから最優先を1件)
+    generateAutoTasks();
     const nba = document.getElementById('next-best-action');
     if (nba) {
-        const pending = appState.actionItems.find(a => !a.completed);
+        const pending = [...appState.tasks].filter(t => t.status === 'open')
+            .sort((a, b) => taskSortKey(a).localeCompare(taskSortKey(b)))[0];
         if (pending) {
             nba.classList.remove('hidden');
             nba.innerHTML = `
@@ -985,8 +1006,8 @@ function renderDashboard() {
                     <div class="nba-why">${escapeHTML(pending.why)}</div>
                 </div>
                 <div class="nba-actions">
-                    <button class="btn btn-sm btn-primary" onclick="toggleAction('${escapeHTML(pending.id)}', true)">完了にする</button>
-                    <button class="btn btn-sm btn-outline" onclick="app.navigateTo('action')">一覧</button>
+                    <button class="btn btn-sm btn-primary" data-action="complete-action" data-arg="${escapeHTML(pending.id)}">完了にする</button>
+                    <button class="btn btn-sm btn-outline" data-action="nav" data-arg="tasks">一覧</button>
                 </div>`;
         } else {
             nba.classList.add('hidden');
@@ -1012,13 +1033,17 @@ function renderDashboard() {
         legend.innerHTML = incLabels.map((l, i) => `<div class="legend-item"><span class="legend-color" style="background:${incColors[i % incColors.length]}"></span>${escapeHTML(l)}: ${formatJPY(incData[i])}/月</div>`).join('');
     }
 
-    // クイックアクション
+    // クイックアクション(タスク上位3件)
     const quick = document.getElementById('dashboard-quick-actions');
     if (quick) {
-        const pending = appState.actionItems.filter(a => !a.completed).slice(0, 3);
+        const pending = [...appState.tasks].filter(t => t.status === 'open')
+            .sort((a, b) => taskSortKey(a).localeCompare(taskSortKey(b))).slice(0, 3);
         quick.innerHTML = pending.length
-            ? pending.map(a => `<div class="quick-action-item"><input type="checkbox" id="dash-a-${escapeHTML(a.id)}" onchange="toggleAction('${escapeHTML(a.id)}', this.checked)"><label for="dash-a-${escapeHTML(a.id)}">${escapeHTML(a.title)}</label></div>`).join('')
-            : '<p class="text-muted text-sm">急ぎのアクションはありません。よくできています！</p>';
+            ? pending.map(a => {
+                const overdue = a.due && a.due < todayISO();
+                return `<div class="quick-action-item"><input type="checkbox" id="dash-a-${escapeHTML(a.id)}" data-action="toggle-task" data-arg="${escapeHTML(a.id)}"><label for="dash-a-${escapeHTML(a.id)}">${escapeHTML(a.title)}${a.due ? ` <span class="text-xs ${overdue ? 'text-red' : 'text-muted'}">(${escapeHTML(a.due)})</span>` : ''}</label></div>`;
+            }).join('')
+            : '<p class="text-muted text-sm">急ぎのタスクはありません。よくできています！</p>';
     }
 
     // 目標ダイジェスト
@@ -1036,6 +1061,32 @@ function renderDashboard() {
     }
 
     renderContributionCard();
+    renderMarketPanel();
+    renderHealthCard();
+}
+
+// 家計の健全性(投資に進んでよい段階か)をダッシュボードに表示
+function renderHealthCard() {
+    const el = document.getElementById('health-banner');
+    if (!el) return;
+    const h = getHealth();
+    const top = h.findings.filter(f => f.severity === 'critical')[0] || h.findings.filter(f => f.severity === 'warning')[0];
+    const stageLabel = {
+        fix_budget: { t: 'まず家計の立て直しから', c: 'critical' },
+        build_emergency: { t: 'まず生活防衛資金を確保', c: 'critical' },
+        repay_debt: { t: '高金利の返済を優先', c: 'critical' },
+        partial: { t: '少額から投資を始められます', c: 'warning' },
+        invest: { t: '積立投資を進められる状態です', c: 'ok' }
+    }[h.stage];
+    el.className = 'health-banner glass-panel ' + stageLabel.c;
+    el.innerHTML = `
+        <div class="health-score-wrap"><div class="health-score-num">${h.score}</div><div class="health-score-label">家計スコア</div></div>
+        <div class="health-body">
+            <div class="health-stage-title">${escapeHTML(stageLabel.t)}</div>
+            <div class="health-detail">${top ? escapeHTML(top.title) : '生活防衛資金・収支・負債のいずれも良好です。'}</div>
+            <div class="health-invest">今、投資に回してよい目安: <strong class="text-cyan">${formatJPY(h.investableMonthly)}/月</strong></div>
+        </div>
+        <button class="btn btn-sm btn-outline" data-action="nav" data-arg="tasks">やることを見る</button>`;
 }
 
 /* ---- Simulator ---- */
@@ -1170,7 +1221,7 @@ function renderGoals() {
     if (!c) return;
     const total = getTotalAssets();
     if (!(appState.goals || []).length) {
-        c.innerHTML = `<div class="empty-state glass-panel"><div class="empty-icon" aria-hidden="true">🎯</div><p>まだ目標がありません。</p><button class="btn btn-primary mt-3" onclick="openGoalForm()">＋ 最初の目標を追加</button></div>`;
+        c.innerHTML = `<div class="empty-state glass-panel"><div class="empty-icon" aria-hidden="true">🎯</div><p>まだ目標がありません。</p><button class="btn btn-primary mt-3" data-action="open-goal-form">＋ 最初の目標を追加</button></div>`;
         return;
     }
     c.innerHTML = appState.goals.map(g => {
@@ -1183,7 +1234,7 @@ function renderGoals() {
             <div class="text-xs text-muted mb-2 flex-row justify-space-between"><span>目標: ${escapeHTML(g.targetAge)}歳</span><span>あと ${escapeHTML(rem)}年</span></div>
             <div class="progress-bar mb-2"><div class="progress-fill highlight-bg-cyan" style="width:${prog}%"></div></div>
             <div class="text-right text-sm text-cyan mb-2">${prog.toFixed(1)}% 達成</div>
-            <button class="btn btn-outline btn-sm full-width" onclick="removeGoal('${escapeHTML(g.id)}')">削除</button>
+            <button class="btn btn-outline btn-sm full-width" data-action="remove-goal" data-arg="${escapeHTML(g.id)}">削除</button>
         </div>`;
     }).join('');
 }
@@ -1260,7 +1311,7 @@ function renderEducation() {
         tiersEl.innerHTML = eduData.map(tier => `<div class="edu-tier mb-4">
             <div class="edu-tier-header flex-row align-center gap-2 mb-2"><span aria-hidden="true">📘</span><h3>${escapeHTML(tier.tier)}</h3></div>
             <div class="edu-topics grid-cols-2 gap-3">
-                ${tier.items.map(it => `<button class="edu-topic-card glass-panel p-3" onclick="showEduModal('${it.id}')"><div class="topic-title font-bold text-cyan">${escapeHTML(it.title)}</div><div class="topic-desc text-xs text-muted">${escapeHTML((EDU_CONTENT[it.id]?.summary[0]) || '')}</div></button>`).join('')}
+                ${tier.items.map(it => `<button class="edu-topic-card glass-panel p-3" data-action="edu" data-arg="${it.id}"><div class="topic-title font-bold text-cyan">${escapeHTML(it.title)}</div><div class="topic-desc text-xs text-muted">${escapeHTML((EDU_CONTENT[it.id]?.summary[0]) || '')}</div></button>`).join('')}
             </div></div>`).join('');
     }
     renderGlossary(Object.entries(GLOSSARY));
@@ -1289,7 +1340,7 @@ function renderEduRecommended() {
         <p class="text-xs text-muted mb-1">${escapeHTML(getStageInfo().name)}のあなたに</p>
         <h4 class="text-cyan mb-2 font-bold">${escapeHTML(title)}</h4>
         <p class="text-xs text-muted leading-relaxed mb-3">${escapeHTML(item.why)}</p>
-        <button class="btn btn-sm btn-outline full-width" onclick="showEduModal('${id}')">詳しく読む</button></div>`;
+        <button class="btn btn-sm btn-outline full-width" data-action="edu" data-arg="${id}">詳しく読む</button></div>`;
 }
 
 G.showEduModal = function (id) {
@@ -1301,7 +1352,7 @@ G.showEduModal = function (id) {
         <div class="mb-4"><span class="badge highlight-bg-purple text-xs">なぜ大切？</span><p class="text-sm text-muted leading-relaxed mt-2">${escapeHTML(item.why)}</p></div>
         <div class="mb-4"><span class="badge highlight-bg-cyan text-xs">3行まとめ</span><ul class="text-sm text-muted mt-2 pl-4 leading-relaxed" style="list-style:disc">${item.summary.map(s => `<li>${escapeHTML(s)}</li>`).join('')}</ul></div>
         <div><span class="badge text-xs" style="background:hsl(145,50%,30%)">くわしく</span><p class="text-sm text-muted leading-relaxed mt-2 border-t pt-3">${escapeHTML(item.detail)}</p></div>
-        <div class="flex-row justify-end mt-4"><button class="btn btn-outline" onclick="closeModal()">閉じる</button></div>
+        <div class="flex-row justify-end mt-4"><button class="btn btn-outline" data-action="close-modal">閉じる</button></div>
     `);
 };
 G.closeModal = closeModal;
@@ -1336,7 +1387,7 @@ function renderLifePlan() {
     } else {
         list.innerHTML = appState.lifeEvents.map(ev => `<div class="event-item glass-panel mb-2 p-3 flex-row justify-space-between align-center">
             <div><h4 class="font-bold text-cyan">${escapeHTML(ev.name)}</h4><div class="text-xs text-muted">${escapeHTML(ev.year)}年 (${appState.profile.age + (ev.year - new Date().getFullYear())}歳)</div></div>
-            <div class="text-right"><div class="font-bold text-purple">${formatJPY(ev.cost)}</div><button class="btn-expand text-red text-xs mt-1" onclick="removeEvent('${escapeHTML(ev.id)}')">削除</button></div></div>`).join('');
+            <div class="text-right"><div class="font-bold text-purple">${formatJPY(ev.cost)}</div><button class="btn-expand text-red text-xs mt-1" data-action="remove-event" data-arg="${escapeHTML(ev.id)}">削除</button></div></div>`).join('');
     }
 
     const curYear = new Date().getFullYear();
@@ -1400,9 +1451,9 @@ function renderActionPlan() {
     if (c) {
         c.innerHTML = appState.actionItems.map(a => `<div class="custom-check glass-panel ${a.completed ? 'completed' : ''} mb-3 p-4" id="action-item-${escapeHTML(a.id)}">
             <div class="flex-row gap-3 align-center">
-                <input type="checkbox" id="chk-${escapeHTML(a.id)}" ${a.completed ? 'checked' : ''} onchange="toggleAction('${escapeHTML(a.id)}', this.checked)">
+                <input type="checkbox" id="chk-${escapeHTML(a.id)}" ${a.completed ? 'checked' : ''} data-action="toggle-action" data-arg="${escapeHTML(a.id)}">
                 <div class="flex-1">
-                    <div class="flex-row justify-space-between align-center"><label for="chk-${escapeHTML(a.id)}" class="font-bold cursor-pointer">${escapeHTML(a.title)}</label><button class="btn-expand text-cyan text-xs" onclick="toggleActionExpand('${escapeHTML(a.id)}')" aria-label="詳細を開閉">▼ 詳細</button></div>
+                    <div class="flex-row justify-space-between align-center"><label for="chk-${escapeHTML(a.id)}" class="font-bold cursor-pointer">${escapeHTML(a.title)}</label><button class="btn-expand text-cyan text-xs" data-action="toggle-expand" data-arg="${escapeHTML(a.id)}" aria-label="詳細を開閉">▼ 詳細</button></div>
                     <div class="action-item-expanded mt-3 hidden">
                         <div class="mb-2"><strong class="text-xs text-purple">なぜ重要？</strong><p class="text-xs text-muted leading-relaxed">${escapeHTML(a.why)}</p></div>
                         <div><strong class="text-xs text-green">具体的なやり方</strong><p class="text-xs text-muted leading-relaxed">${escapeHTML(a.how)}</p></div>
@@ -1438,6 +1489,9 @@ function renderSettings() {
     v('set-cash', appState.cash);
     v('set-invest', appState.investments);
     v('set-expense', appState.expenses);
+    v('set-debts', appState.debts);
+    v('set-debt-rate', ((appState.debtRate || 0) * 100).toFixed(1));
+    v('set-market-apikey', appState.marketApiKey || '');
     bindUnitPreviews(document.getElementById('section-settings') || document);
 }
 
@@ -1455,7 +1509,7 @@ const app = {
         document.querySelector(`.sidebar-nav .nav-item[data-section="${sectionId}"]`)?.classList.add('active');
         document.querySelectorAll('.mobile-nav .mobile-nav-item').forEach(el => el.classList.remove('active'));
         document.querySelector(`.mobile-nav .mobile-nav-item[data-section="${sectionId}"]`)?.classList.add('active');
-        const titles = { dashboard: 'ダッシュボード', simulator: 'シミュレーター', goals: '目標管理', recommendations: 'おすすめ投資', plan: '運用プラン', education: '教科書', lifeplan: 'ライフプラン', action: 'アクション', settings: '設定' };
+        const titles = { dashboard: 'ダッシュボード', simulator: 'シミュレーター', goals: '目標管理', recommendations: 'おすすめ投資', plan: '運用プラン', education: '教科書', lifeplan: 'ライフプラン', tasks: 'タスク管理', advisor: 'AI相談', settings: '設定' };
         const titleEl = document.getElementById('header-title');
         if (titleEl) titleEl.textContent = titles[sectionId] || 'LifeWealth Pro';
         document.getElementById('mobile-menu-overlay')?.classList.add('hidden');
@@ -1464,7 +1518,8 @@ const app = {
         if (sectionId === 'recommendations') renderRecommendations();
         if (sectionId === 'education') renderEducation();
         if (sectionId === 'lifeplan') renderLifePlan();
-        if (sectionId === 'action') renderActionPlan();
+        if (sectionId === 'tasks') renderTasks();
+        if (sectionId === 'advisor') renderAIPanel();
         if (sectionId === 'goals') renderGoals();
         if (sectionId === 'plan') renderPlanSection();
         if (sectionId === 'settings') renderSettings();
@@ -1495,6 +1550,10 @@ function initApp() {
     updateUIMode(appState.uiMode || 'beginner');
     app.navigateTo('dashboard');
     maybeShowFirstRun();
+    // 市場データはUI描画をブロックしない(失敗してもアプリは通常動作)
+    if (typeof fetch === 'function') {
+        refreshMarketData(false).catch(err => console.warn('market init failed', err));
+    }
 }
 
 function maybeShowFirstRun() {
@@ -1730,9 +1789,51 @@ function bindOnboardingEvents() {
 }
 
 /* ---- Global events ---- */
+// インラインイベント(onclick)を全廃し、CSPで script-src 'self' を維持するための委譲ハンドラ
+function bindDelegatedEvents() {
+    if (G._delegatedBound) return;
+    G._delegatedBound = true;
+
+    document.addEventListener('click', (e) => {
+        const el = e.target.closest('[data-action]');
+        if (!el) return;
+        const action = el.getAttribute('data-action');
+        const arg = el.getAttribute('data-arg');
+        if (el.tagName === 'INPUT') return; // checkbox は change で処理
+        switch (action) {
+            case 'nav': e.preventDefault(); app.navigateTo(arg); break;
+            case 'open-goal-form': openGoalForm(); break;
+            case 'remove-goal': removeGoal(arg); break;
+            case 'remove-event': removeEvent(arg); break;
+            case 'edu': showEduModal(arg); break;
+            case 'close-modal': closeModal(); break;
+            case 'toggle-expand': toggleActionExpand(arg); break;
+            case 'complete-action': toggleTask(arg, true); break;
+            case 'delete-task': deleteTask(arg); break;
+            case 'add-task': openTaskForm(null); break;
+            case 'refresh-market': refreshMarketData(true); break;
+            case 'open-pref-quiz': openPreferenceQuiz(); break;
+            case 'ai-settings': openAISettings(); break;
+            case 'ai-ask': runAI(arg, null); break;
+            case 'ai-term': runAI('explain_term', arg); break;
+            default: break;
+        }
+    });
+
+    document.addEventListener('change', (e) => {
+        const el = e.target.closest('[data-action]');
+        if (!el) return;
+        const action = el.getAttribute('data-action');
+        const arg = el.getAttribute('data-arg');
+        if (action === 'toggle-task') toggleTask(arg, el.checked);
+        if (action === 'toggle-action') toggleTask(arg, el.checked);
+    });
+}
+
 function bindGlobalEvents() {
     if (window._globalBound) return;
     window._globalBound = true;
+    bindDelegatedEvents();
 
     document.querySelectorAll('.sidebar-nav .nav-item, .mobile-nav .mobile-nav-item').forEach(el => {
         el.addEventListener('click', (e) => { e.preventDefault(); const s = e.currentTarget.getAttribute('data-section'); if (s) app.navigateTo(s); });
@@ -1782,7 +1883,38 @@ function bindGlobalEvents() {
     });
     document.getElementById('set-lifestage')?.addEventListener('change', (e) => { appState.profile.manualStage = e.target.value; updateLifeStage(); renderSidebar(); showToast('ライフステージを更新しました。', 'info'); });
     const numSet = (id, key) => document.getElementById(id)?.addEventListener('change', (e) => { const n = parseFloat(e.target.value); if (!isNaN(n) && n >= 0) { appState[key] = n; saveState(); recordAssetSnapshot(); showToast('更新しました。', 'info'); } });
-    numSet('set-cash', 'cash'); numSet('set-invest', 'investments'); numSet('set-expense', 'expenses');
+    numSet('set-cash', 'cash'); numSet('set-invest', 'investments'); numSet('set-expense', 'expenses'); numSet('set-debts', 'debts');
+    document.getElementById('set-debt-rate')?.addEventListener('change', (e) => {
+        const n = parseFloat(e.target.value);
+        if (!isNaN(n) && n >= 0 && n <= 30) { appState.debtRate = n / 100; saveState(); renderDashboard(); showToast('負債金利を更新しました。', 'info'); }
+        else showToast('0〜30%の範囲で入力してください。', 'warning');
+    });
+
+    // 市場データ
+    document.getElementById('btn-refresh-market')?.addEventListener('click', () => refreshMarketData(true));
+    document.getElementById('btn-save-apikey')?.addEventListener('click', () => {
+        const v = (document.getElementById('set-market-apikey')?.value || '').trim();
+        if (v && !/^[A-Za-z0-9_\-]{8,80}$/.test(v)) { showToast('APIキーの形式が正しくないようです。', 'warning'); return; }
+        appState.marketApiKey = v;
+        saveState();
+        showToast(v ? 'APIキーを保存しました（このブラウザ内のみ）。' : 'APIキーを削除しました。', 'success');
+        refreshMarketData(true);
+    });
+
+    // タスク
+    document.getElementById('btn-add-task')?.addEventListener('click', () => openTaskForm(null));
+
+    // AI相談
+    document.getElementById('ai-chat-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const input = document.getElementById('ai-chat-input');
+        const msg = (input?.value || '').trim();
+        if (!msg) return;
+        if (msg.length > 500) { showToast('メッセージが長すぎます（500文字以内）。', 'warning'); return; }
+        input.value = '';
+        runAI('chat', msg);
+    });
+    document.getElementById('btn-ai-settings')?.addEventListener('click', openAISettings);
 
     // Data management
     document.getElementById('btn-export')?.addEventListener('click', exportData);
@@ -1818,6 +1950,28 @@ function bindGlobalEvents() {
 
     document.getElementById('modal-close-btn')?.addEventListener('click', closeModal);
     document.getElementById('modal-container')?.addEventListener('click', (e) => { if (e.target.id === 'modal-container') closeModal(); });
+}
+
+// ブラウザ用の公開API(デバッグ・テスト用)。機微情報は含まず、いずれも同一ブラウザ内のデータのみを扱う。
+if (typeof window !== 'undefined') {
+    G.appState = appState;
+    G.toggleTask = toggleTask;
+    G.deleteTask = deleteTask;
+    G.openTaskForm = openTaskForm;
+    G.renderTasks = renderTasks;
+    G.refreshMarketData = refreshMarketData;
+    G.assessFinancialHealth = assessFinancialHealth;
+    G.getHealth = getHealth;
+    G.buildConcretePlan = buildConcretePlan;
+    G.recordContribution = recordContribution;
+    G.exportData = exportData;
+    G.initApp = initApp;
+    G.updateUIMode = updateUIMode;
+    G.runMonteCarloSim = runMonteCarloSim;
+    G.openEventForm = openEventForm;
+    G.openGoalForm = openGoalForm;
+    G.resetState = resetState;
+    G.renderDashboard = renderDashboard;
 }
 
 if (typeof document !== 'undefined') {
@@ -2102,7 +2256,7 @@ function openPreferenceQuiz() {
             <div class="pref-q"><p class="font-bold mb-2">Q4. 金（ゴールド）など実物資産は？</p>${rg('pref-gold', [{ v: 'yes', l: '少し入れたい' }, { v: 'no', l: '不要' }], p.gold ? 'yes' : 'no')}</div>
             <div class="pref-q"><p class="font-bold mb-2">Q5. いちばんの目的は？</p>${rg('pref-purpose', [{ v: 'growth', l: '長期で増やす' }, { v: 'income', l: '配当・インカム収入' }, { v: 'preserve', l: 'なるべく減らさない' }], p.purpose || 'growth')}</div>
             <div class="input-group mt-3"><label for="pref-monthly">毎月の積立額（万円）</label><input type="number" id="pref-monthly" data-unit="man" value="${monthlyDefault}" min="0" step="1"><div class="unit-preview"></div></div>
-            <div class="flex-row gap-2 justify-end mt-4"><button type="button" class="btn btn-outline" onclick="closeModal()">キャンセル</button><button type="submit" class="btn btn-primary">プランを作成</button></div>
+            <div class="flex-row gap-2 justify-end mt-4"><button type="button" class="btn btn-outline" data-action="close-modal">キャンセル</button><button type="submit" class="btn btn-primary">プランを作成</button></div>
         </form>
     `);
     bindUnitPreviews(document.getElementById('modal-body'));
@@ -2121,6 +2275,634 @@ function openPreferenceQuiz() {
 G.openPreferenceQuiz = openPreferenceQuiz;
 
 
+/* ==================== 13. FINANCIAL HEALTH ENGINE (運用アドバイスの中核) ====================
+ * 実在のユーザーを想定した安全性チェック。投資を勧める前に、
+ * (1)生活防衛資金 (2)高金利負債 (3)収支 を確認し、優先順位を明示する。
+ */
+
+const NISA_ANNUAL_MAN = 360;      // 新NISA 年間投資枠(万円)
+const NISA_LIFETIME_MAN = 1800;   // 新NISA 生涯投資枠(万円)
+const TAX_RATE_INVEST = 0.20315;  // 課税口座の運用益課税
+const HIGH_INTEREST_THRESHOLD = 0.06; // これ以上の負債金利は投資より返済優先
+
+// 純関数: 家計の健全性を評価し、優先順位つきの所見を返す
+function assessFinancialHealth(input) {
+    const cash = Math.max(0, parseFloat(input.cash) || 0);
+    const investments = Math.max(0, parseFloat(input.investments) || 0);
+    const debts = Math.max(0, parseFloat(input.debts) || 0);
+    const debtRate = Math.max(0, parseFloat(input.debtRate) || 0);
+    const expenses = Math.max(0, parseFloat(input.expenses) || 0);
+    const monthlyIncome = Math.max(0, parseFloat(input.monthlyIncome) || 0);
+    const saving = monthlyIncome - expenses;
+    const emergencyTarget = expenses * 6;
+    const emergencyMin = expenses * 3;
+    const months = expenses > 0 ? cash / expenses : (cash > 0 ? 99 : 0);
+    const findings = [];
+
+    // 1) 収支が赤字 — 最優先
+    if (saving < 0) {
+        findings.push({
+            key: 'deficit', severity: 'critical', title: '毎月の支出が収入を上回っています',
+            why: '赤字が続くと貯蓄が減り、投資どころではなくなります。まず家計の立て直しが最優先です。',
+            how: '固定費（通信・保険・サブスク）から見直し、月の収支をプラスにすることを最初の目標にしましょう。'
+        });
+    }
+
+    // 2) 生活防衛資金
+    if (months < 3) {
+        findings.push({
+            key: 'emergency', severity: 'critical', title: '生活防衛資金が不足しています（現在 約' + months.toFixed(1) + 'ヶ月分）',
+            why: '失業や病気などの急な出費に備える現金がないと、暴落時に投資を取り崩す羽目になり、損失が確定してしまいます。',
+            how: 'まず生活費3ヶ月分（' + formatJPY(emergencyMin) + '）を普通預金で確保。投資はその後で問題ありません。'
+        });
+    } else if (months < 6) {
+        findings.push({
+            key: 'emergency_partial', severity: 'warning', title: '生活防衛資金をあと少し積み増しましょう（現在 約' + months.toFixed(1) + 'ヶ月分）',
+            why: '3ヶ月分は確保できています。6ヶ月分あるとより安心して投資を続けられます。',
+            how: '目標 ' + formatJPY(emergencyTarget) + ' まで、毎月の貯蓄の一部を現金に回しましょう。'
+        });
+    }
+
+    // 3) 高金利負債 — 投資より確実なリターン
+    if (debts > 0 && debtRate >= HIGH_INTEREST_THRESHOLD) {
+        findings.push({
+            key: 'debt_high', severity: 'critical', title: '高金利の負債（年' + (debtRate * 100).toFixed(1) + '%）の返済を優先しましょう',
+            why: '年' + (debtRate * 100).toFixed(1) + '%の返済は、同率の「確実な」運用利回りと同じ価値があります。不確実な投資より先に返す方が合理的です。',
+            how: '繰上返済や借り換えを検討し、返済後に投資額を増やす計画に切り替えましょう。'
+        });
+    } else if (debts > 0) {
+        findings.push({
+            key: 'debt_low', severity: 'info', title: '低金利の負債（年' + (debtRate * 100).toFixed(1) + '%）は無理に返さなくてOK',
+            why: '金利が期待リターンより低い場合、繰上返済より投資に回した方が有利になる可能性があります。',
+            how: '手元の現金を厚めに保ちつつ、計画的に返済と積立を並行しましょう。'
+        });
+    }
+
+    // 4) 現金過多（インフレ負け）
+    if (months > 12 && cash > emergencyTarget * 1.5) {
+        findings.push({
+            key: 'cash_heavy', severity: 'warning', title: '現金の比率が高すぎます（生活費 約' + months.toFixed(0) + 'ヶ月分）',
+            why: 'インフレ下では現金の実質的な価値が目減りします。使う予定のない資金は運用を検討しましょう。',
+            how: '生活防衛資金を超える分から、無理のない範囲で毎月の積立に回しましょう。'
+        });
+    }
+
+    // 5) 貯蓄率
+    const savingRate = monthlyIncome > 0 ? (saving / monthlyIncome) * 100 : 0;
+    if (saving >= 0 && savingRate < 10 && monthlyIncome > 0) {
+        findings.push({
+            key: 'saving_low', severity: 'warning', title: '貯蓄率が低め（' + savingRate.toFixed(0) + '%）です',
+            why: '将来の資産形成スピードは、利回りよりも「毎月いくら積み立てられるか」で大きく決まります。',
+            how: 'まず手取りの10〜20%を目標に、先取り貯蓄（給料日に自動振替）の仕組みを作りましょう。'
+        });
+    }
+
+    // 投資に回してよい月額の目安
+    let investableMonthly = 0;
+    let stage = 'invest';
+    if (saving <= 0) { stage = 'fix_budget'; investableMonthly = 0; }
+    else if (months < 3) { stage = 'build_emergency'; investableMonthly = 0; }
+    else if (debts > 0 && debtRate >= HIGH_INTEREST_THRESHOLD) { stage = 'repay_debt'; investableMonthly = Math.max(0, saving * 0.3); }
+    else if (months < 6) { stage = 'partial'; investableMonthly = Math.max(0, saving * 0.5); }
+    else { stage = 'invest'; investableMonthly = Math.max(0, saving * 0.9); }
+
+    const score = Math.max(0, Math.min(100, Math.round(
+        (Math.min(months, 6) / 6) * 40 +
+        (saving > 0 ? Math.min(savingRate, 25) / 25 * 30 : 0) +
+        (debts === 0 || debtRate < HIGH_INTEREST_THRESHOLD ? 20 : 0) +
+        (investments > 0 ? 10 : 0)
+    )));
+
+    return { findings, investableMonthly, stage, score, emergencyTarget, emergencyMin, months, savingRate, saving };
+}
+
+// 実質価値(インフレ調整後の購買力)
+function realValue(nominalManYen, inflationRate, years) {
+    return nominalManYen / Math.pow(1 + (inflationRate || 0), years || 0);
+}
+
+// コスト控除後の期待リターン(信託報酬の加重平均を差し引く)
+function netExpectedReturn(grossMu, sleeves) {
+    let feeWeighted = 0;
+    (sleeves || []).forEach(s => {
+        const f = parseFloat(String(s.fee).replace('%', ''));
+        if (!isNaN(f)) feeWeighted += (s.pct || 0) * (f / 100);
+    });
+    return { net: grossMu - feeWeighted, feeWeighted };
+}
+
+// 課税口座での税引後リターン(NISA枠外の部分)
+function afterTaxReturn(mu, taxablePortion) {
+    const p = Math.min(1, Math.max(0, taxablePortion || 0));
+    return mu * (1 - p * TAX_RATE_INVEST);
+}
+
+// NISA枠の利用状況
+function nisaUsage(monthlyManYen, currentInvestManYen) {
+    const annual = monthlyManYen * 12;
+    return {
+        annual, annualLimit: NISA_ANNUAL_MAN,
+        withinAnnual: annual <= NISA_ANNUAL_MAN,
+        annualUsagePct: Math.min(100, (annual / NISA_ANNUAL_MAN) * 100),
+        lifetimeUsed: Math.min(currentInvestManYen, NISA_LIFETIME_MAN),
+        lifetimeLimit: NISA_LIFETIME_MAN,
+        lifetimeUsagePct: Math.min(100, (currentInvestManYen / NISA_LIFETIME_MAN) * 100),
+        yearsToFillLifetime: annual > 0 ? Math.max(0, (NISA_LIFETIME_MAN - currentInvestManYen) / annual) : Infinity
+    };
+}
+
+function getHealth() {
+    return assessFinancialHealth({
+        cash: appState.cash, investments: appState.investments, debts: appState.debts,
+        debtRate: appState.debtRate, expenses: appState.expenses, monthlyIncome: getMonthlyIncome()
+    });
+}
+
+
+/* ==================== 14. TASK MANAGEMENT (具体的なアクション管理) ==================== */
+
+const TASK_CATEGORIES = {
+    foundation: { label: '土台づくり', icon: '🛡️' },
+    debt: { label: '負債', icon: '💳' },
+    setup: { label: '口座・設定', icon: '🏦' },
+    invest: { label: '投資実行', icon: '📈' },
+    maintain: { label: '定期メンテ', icon: '🔄' },
+    learn: { label: '学習', icon: '📚' },
+    custom: { label: 'その他', icon: '📌' }
+};
+const PRIORITY_LABEL = { 1: '最優先', 2: '重要', 3: '通常' };
+
+function todayISO() { return new Date().toISOString().slice(0, 10); }
+function addDaysISO(days) { const d = new Date(); d.setDate(d.getDate() + days); return d.toISOString().slice(0, 10); }
+function endOfMonthISO() { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() + 1, 0).toISOString().slice(0, 10); }
+
+function makeTask(t) {
+    return Object.assign({
+        id: uid('task'), title: '', why: '', how: '', priority: 3, due: addDaysISO(30),
+        status: 'open', category: 'custom', recurrence: 'none', auto: false, sourceKey: null, createdAt: todayISO()
+    }, t);
+}
+
+// 家計状況から「今やるべきこと」を自動生成（sourceKeyで重複を防ぐ）
+function generateAutoTasks() {
+    if (!Array.isArray(appState.tasks)) appState.tasks = [];
+    const health = getHealth();
+    const existing = new Set(appState.tasks.filter(t => t.sourceKey).map(t => t.sourceKey));
+    const add = (t) => {
+        if (existing.has(t.sourceKey)) return;
+        const dismissed = (appState.dismissedTaskKeys || []).includes(t.sourceKey);
+        if (dismissed) return;
+        appState.tasks.push(makeTask(Object.assign({ auto: true }, t)));
+        existing.add(t.sourceKey);
+    };
+
+    health.findings.forEach(f => {
+        const cat = f.key.startsWith('debt') ? 'debt' : (f.key === 'cash_heavy' ? 'invest' : 'foundation');
+        const pri = f.severity === 'critical' ? 1 : f.severity === 'warning' ? 2 : 3;
+        if (f.severity === 'info') return;
+        add({ sourceKey: 'health:' + f.key, title: f.title, why: f.why, how: f.how, priority: pri, category: cat, due: addDaysISO(pri === 1 ? 14 : 45) });
+    });
+
+    // 口座開設(投資未経験)
+    if ((parseFloat(appState.investments) || 0) <= 0) {
+        add({ sourceKey: 'setup:account', title: 'ネット証券とNISA口座を開設する', why: '手数料が安く、非課税で投資を始められるため。ここが最初の一歩です。', how: 'SBI証券または楽天証券で、総合口座とNISA口座を同時に申し込む（本人確認書類とマイナンバーが必要）。', priority: 2, category: 'setup', due: addDaysISO(30) });
+    }
+    // 診断がまだ
+    if (!appState.preferences) {
+        add({ sourceKey: 'setup:quiz', title: '趣向診断を受けて運用プランを作る', why: '自分に合った配分と具体的な商品が決まらないと、実際の行動に移せません。', how: '「運用プラン」画面で5つの質問に答える。', priority: 2, category: 'setup', due: addDaysISO(14) });
+    }
+    // 毎月の積立記録(繰り返し)
+    add({ sourceKey: 'maintain:contribution', title: '今月の積立を実行して記録する', why: '毎月続けること（ドルコスト平均法）が長期的な成果の最大の要因だからです。', how: 'ダッシュボードの「今月の積立を記録」に金額を入力する。', priority: 2, category: 'maintain', recurrence: 'monthly', due: endOfMonthISO() });
+    // 年1回のリバランス
+    add({ sourceKey: 'maintain:rebalance', title: '年1回のリバランスを確認する', why: '値動きで崩れた資産配分を戻すことで、狙ったリスク水準を保てます。', how: '「運用プラン」の配分と実際の保有比率を比べ、ズレが5%以上なら調整する。', priority: 3, category: 'maintain', recurrence: 'yearly', due: addDaysISO(365) });
+    // 学習
+    add({ sourceKey: 'learn:basics', title: '「アセットアロケーション」を学ぶ', why: '長期リターンの大部分は資産配分で決まるため、最も費用対効果の高い学習です。', how: '「教科書」→中級→アセットアロケーションを読む（3分）。', priority: 3, category: 'learn', due: addDaysISO(60) });
+
+    saveState();
+}
+
+function taskSortKey(t) {
+    const overdue = t.due && t.due < todayISO() && t.status === 'open' ? 0 : 1;
+    return [t.status === 'done' ? 1 : 0, overdue, t.priority, t.due || '9999-12-31'].join('|');
+}
+
+function renderTasks() {
+    generateAutoTasks();
+    const health = getHealth();
+
+    // 健全性サマリー
+    const scoreEl = document.getElementById('health-score');
+    if (scoreEl) scoreEl.textContent = health.score;
+    const stageMsg = {
+        fix_budget: '今は「家計の立て直し」フェーズです。投資より先に収支をプラスにしましょう。',
+        build_emergency: '今は「生活防衛資金づくり」フェーズです。まず現金を3ヶ月分確保しましょう。',
+        repay_debt: '今は「高金利負債の返済」フェーズです。返済は確実なリターンです。',
+        partial: '土台はほぼ完成。無理のない範囲で積立を始められます。',
+        invest: '土台は万全です。積立投資を継続・拡大していきましょう。'
+    }[health.stage];
+    const stageEl = document.getElementById('health-stage');
+    if (stageEl) stageEl.textContent = stageMsg;
+    const investableEl = document.getElementById('health-investable');
+    if (investableEl) investableEl.textContent = formatJPY(health.investableMonthly) + '/月';
+
+    const list = document.getElementById('tasks-list');
+    if (!list) return;
+    const tasks = [...appState.tasks].sort((a, b) => taskSortKey(a).localeCompare(taskSortKey(b)));
+    const open = tasks.filter(t => t.status === 'open');
+    const done = tasks.filter(t => t.status === 'done');
+
+    const prog = tasks.length ? (done.length / tasks.length) * 100 : 0;
+    const fill = document.getElementById('tasks-progress-fill');
+    const ptxt = document.getElementById('tasks-progress-text');
+    if (fill) fill.style.width = prog + '%';
+    if (ptxt) ptxt.textContent = `${done.length}/${tasks.length}`;
+
+    const row = (t) => {
+        const cat = TASK_CATEGORIES[t.category] || TASK_CATEGORIES.custom;
+        const overdue = t.status === 'open' && t.due && t.due < todayISO();
+        const dueSoon = t.status === 'open' && t.due && t.due >= todayISO() && t.due <= addDaysISO(7);
+        const dueLabel = t.due ? (overdue ? `期限切れ (${t.due})` : dueSoon ? `まもなく (${t.due})` : t.due) : '期限なし';
+        return `<div class="task-card glass-panel ${t.status === 'done' ? 'done' : ''} ${overdue ? 'overdue' : ''}">
+            <div class="task-main">
+                <input type="checkbox" id="task-${escapeHTML(t.id)}" ${t.status === 'done' ? 'checked' : ''} data-action="toggle-task" data-arg="${escapeHTML(t.id)}" aria-label="完了にする">
+                <div class="task-body">
+                    <div class="task-head">
+                        <label for="task-${escapeHTML(t.id)}" class="task-title">${escapeHTML(t.title)}</label>
+                        <span class="prio prio-${t.priority}">${PRIORITY_LABEL[t.priority] || ''}</span>
+                    </div>
+                    <div class="task-meta">
+                        <span class="task-cat">${cat.icon} ${escapeHTML(cat.label)}</span>
+                        <span class="task-due ${overdue ? 'text-red' : dueSoon ? 'text-orange' : 'text-muted'}">📅 ${escapeHTML(dueLabel)}</span>
+                        ${t.recurrence !== 'none' ? `<span class="text-muted">🔁 ${t.recurrence === 'monthly' ? '毎月' : '毎年'}</span>` : ''}
+                    </div>
+                    ${t.why ? `<details class="task-detail"><summary>なぜ / どうやる</summary>
+                        <p class="text-xs text-muted mt-1"><strong class="text-purple">なぜ:</strong> ${escapeHTML(t.why)}</p>
+                        <p class="text-xs text-muted mt-1"><strong class="text-green">やり方:</strong> ${escapeHTML(t.how)}</p></details>` : ''}
+                </div>
+                <button class="btn-expand text-red text-xs" data-action="delete-task" data-arg="${escapeHTML(t.id)}" aria-label="タスクを削除">削除</button>
+            </div>
+        </div>`;
+    };
+
+    list.innerHTML = (open.length ? open.map(row).join('') : '<p class="text-muted text-sm">未完了のタスクはありません。素晴らしい！</p>')
+        + (done.length ? `<details class="mt-4"><summary class="text-muted text-sm cursor-pointer">完了したタスク (${done.length})</summary><div class="mt-2">${done.map(row).join('')}</div></details>` : '');
+}
+
+function openTaskForm(existing) {
+    const t = existing || {};
+    openModalForm({
+        title: existing ? 'タスクを編集' : 'タスクを追加',
+        submitLabel: existing ? '保存' : '追加',
+        fields: [
+            { key: 'title', label: 'やること', type: 'text', value: t.title || '', placeholder: '例: 証券口座を開設する', required: true },
+            { key: 'category', label: '種類', type: 'select', value: t.category || 'custom', options: Object.entries(TASK_CATEGORIES).map(([v, o]) => ({ value: v, label: o.icon + ' ' + o.label })) },
+            { key: 'priority', label: '優先度', type: 'select', value: String(t.priority || 3), options: [{ value: '1', label: '最優先' }, { value: '2', label: '重要' }, { value: '3', label: '通常' }] },
+            { key: 'due', label: '期限 (YYYY-MM-DD)', type: 'text', value: t.due || addDaysISO(30), placeholder: '2026-08-31' },
+            { key: 'recurrence', label: '繰り返し', type: 'select', value: t.recurrence || 'none', options: [{ value: 'none', label: 'なし' }, { value: 'monthly', label: '毎月' }, { value: 'yearly', label: '毎年' }] },
+            { key: 'how', label: 'メモ（やり方）', type: 'text', value: t.how || '', placeholder: '任意' }
+        ],
+        onSubmit: (v) => {
+            const payload = { title: v.title, category: v.category, priority: parseInt(v.priority, 10) || 3, due: /^\d{4}-\d{2}-\d{2}$/.test(v.due) ? v.due : addDaysISO(30), recurrence: v.recurrence, how: v.how };
+            if (existing) Object.assign(existing, payload);
+            else appState.tasks.push(makeTask(payload));
+            saveState();
+            renderTasks();
+            renderDashboard();
+            showToast(existing ? 'タスクを更新しました。' : 'タスクを追加しました。', 'success');
+        }
+    });
+}
+
+function toggleTask(id, checked) {
+    const t = appState.tasks.find(x => x.id === id);
+    if (!t) return;
+    if (checked) {
+        t.status = 'done';
+        t.completedAt = todayISO();
+        if (t.recurrence && t.recurrence !== 'none') {
+            const next = makeTask(Object.assign({}, t, {
+                id: uid('task'), status: 'open', completedAt: null,
+                due: t.recurrence === 'monthly' ? endOfMonthNextISO() : addDaysISO(365)
+            }));
+            appState.tasks.push(next);
+        }
+        showToast('完了しました！次の一歩へ進みましょう。', 'success');
+    } else {
+        t.status = 'open';
+    }
+    saveState();
+    renderTasks();
+    renderDashboard();
+}
+
+function endOfMonthNextISO() { const d = new Date(); return new Date(d.getFullYear(), d.getMonth() + 2, 0).toISOString().slice(0, 10); }
+
+function deleteTask(id) {
+    const i = appState.tasks.findIndex(t => t.id === id);
+    if (i < 0) return;
+    const t = appState.tasks[i];
+    if (t.auto && t.sourceKey) {
+        if (!Array.isArray(appState.dismissedTaskKeys)) appState.dismissedTaskKeys = [];
+        appState.dismissedTaskKeys.push(t.sourceKey);
+    }
+    appState.tasks.splice(i, 1);
+    saveState();
+    renderTasks();
+    renderDashboard();
+    showToast('タスクを削除しました。', 'info');
+}
+
+
+/* ==================== 15. MARKET DATA (為替・株価) ====================
+ * 公開リポジトリのためAPIキーは同梱しない。
+ * 為替: Frankfurter(キー不要・CORS可・ECB公表値)
+ * 株価指数: 任意。利用者が自分のAPIキーを設定した場合のみ有効(キーは各自のブラウザにのみ保存)。
+ */
+
+const MARKET_CACHE_KEY = 'lifewealth_market_cache';
+const MARKET_TTL_MS = 60 * 60 * 1000; // 1時間
+const FX_ENDPOINT = 'https://api.frankfurter.dev/v1/latest';
+
+function readMarketCache() {
+    try {
+        const raw = localStorage.getItem(MARKET_CACHE_KEY);
+        if (!raw) return null;
+        const obj = JSON.parse(raw);
+        if (!obj || typeof obj !== 'object') return null;
+        return obj;
+    } catch (e) { return null; }
+}
+
+function writeMarketCache(data) {
+    try { localStorage.setItem(MARKET_CACHE_KEY, JSON.stringify(data)); } catch (e) { /* ignore */ }
+}
+
+// 応答を厳格に検証(想定外の値は採用しない)
+function isFiniteNumber(v) { return typeof v === 'number' && isFinite(v) && !isNaN(v); }
+
+async function fetchWithTimeout(url, ms = 8000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    try {
+        const res = await fetch(url, { signal: ctrl.signal, mode: 'cors', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return await res.json();
+    } finally { clearTimeout(timer); }
+}
+
+async function fetchFX() {
+    const json = await fetchWithTimeout(`${FX_ENDPOINT}?base=USD&symbols=JPY,EUR`);
+    if (!json || !json.rates || !isFiniteNumber(json.rates.JPY)) throw new Error('invalid FX payload');
+    const usdjpy = json.rates.JPY;
+    const eurjpy = isFiniteNumber(json.rates.EUR) && json.rates.EUR > 0 ? usdjpy / json.rates.EUR : null;
+    if (usdjpy <= 0 || usdjpy > 1000) throw new Error('FX out of range');
+    return { usdjpy, eurjpy, date: typeof json.date === 'string' ? json.date : null };
+}
+
+async function fetchIndices() {
+    const key = (appState.marketApiKey || '').trim();
+    if (!key) return null;
+    const symbols = 'SPX,IXIC';
+    const url = `https://api.twelvedata.com/quote?symbol=${encodeURIComponent(symbols)}&apikey=${encodeURIComponent(key)}`;
+    const json = await fetchWithTimeout(url, 9000);
+    const out = {};
+    const pick = (o, label) => {
+        if (!o || typeof o !== 'object') return;
+        const close = parseFloat(o.close);
+        const chg = parseFloat(o.percent_change);
+        if (isFiniteNumber(close)) out[label] = { close, changePct: isFiniteNumber(chg) ? chg : null, name: typeof o.name === 'string' ? o.name.slice(0, 40) : label };
+    };
+    if (json && json.SPX) { pick(json.SPX, 'SPX'); pick(json.IXIC, 'IXIC'); }
+    else if (json && json.symbol) pick(json, json.symbol);
+    return Object.keys(out).length ? out : null;
+}
+
+async function refreshMarketData(force = false) {
+    const cache = readMarketCache();
+    const fresh = cache && cache.updatedAt && (Date.now() - cache.updatedAt < MARKET_TTL_MS);
+    if (fresh && !force) { renderMarketPanel(cache); return cache; }
+
+    setMarketStatus('更新中…');
+    const next = Object.assign({ fx: null, indices: null, updatedAt: 0, error: null }, cache || {});
+    try {
+        next.fx = await fetchFX();
+        next.error = null;
+    } catch (e) {
+        next.error = 'fx';
+        console.warn('FX fetch failed', e);
+    }
+    try {
+        const idx = await fetchIndices();
+        if (idx) next.indices = idx;
+    } catch (e) {
+        console.warn('Index fetch failed', e);
+        next.indexError = true;
+    }
+    if (next.fx) next.updatedAt = Date.now();
+    writeMarketCache(next);
+    renderMarketPanel(next);
+    return next;
+}
+
+function setMarketStatus(text) {
+    const el = document.getElementById('market-status');
+    if (el) el.textContent = text;
+}
+
+function renderMarketPanel(data) {
+    const panel = document.getElementById('market-panel');
+    if (!panel) return;
+    data = data || readMarketCache();
+    const body = document.getElementById('market-body');
+    if (!data || !data.fx) {
+        if (body) body.innerHTML = '<p class="text-muted text-sm">為替データを取得できませんでした。オフラインの可能性があります（アプリの他の機能は通常どおり使えます）。</p>';
+        setMarketStatus('未取得');
+        return;
+    }
+    const { usdjpy, eurjpy, date } = data.fx;
+    let html = `<div class="market-grid">
+        <div class="market-item"><div class="market-label">米ドル / 円</div><div class="market-value">${usdjpy.toFixed(2)}</div></div>
+        ${eurjpy ? `<div class="market-item"><div class="market-label">ユーロ / 円</div><div class="market-value">${eurjpy.toFixed(2)}</div></div>` : ''}`;
+    if (data.indices) {
+        Object.entries(data.indices).forEach(([sym, v]) => {
+            const label = sym === 'SPX' ? 'S&P 500' : sym === 'IXIC' ? 'NASDAQ' : sym;
+            const chg = v.changePct;
+            html += `<div class="market-item"><div class="market-label">${escapeHTML(label)}</div><div class="market-value">${v.close.toLocaleString('ja-JP', { maximumFractionDigits: 2 })}</div>${chg !== null ? `<div class="market-chg ${chg >= 0 ? 'text-green' : 'text-red'}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</div>` : ''}</div>`;
+        });
+    }
+    html += '</div>';
+
+    const fxNote = document.getElementById('market-note');
+    if (fxNote) {
+        fxNote.textContent = appState.marketApiKey
+            ? '為替は欧州中央銀行の公表値（平日1日1回更新）。株価指数はあなたのAPIキーで取得しています。'
+            : '為替は欧州中央銀行の公表値（平日1日1回更新）です。株価指数を表示するには、設定でご自身のAPIキーを登録してください。';
+    }
+    if (body) body.innerHTML = html;
+    const when = new Date(data.updatedAt || Date.now());
+    setMarketStatus(`基準日 ${date || '-'} / 取得 ${when.getHours()}:${String(when.getMinutes()).padStart(2, '0')}`);
+
+    // 外貨建て資産の円換算メモ
+    const conv = document.getElementById('market-conversion');
+    if (conv) {
+        const inv = parseFloat(appState.investments) || 0;
+        conv.textContent = inv > 0 ? `参考: 投資資産 ${formatJPY(inv)} は 約 $${Math.round(inv * 10000 / usdjpy).toLocaleString('en-US')} 相当です。` : '';
+    }
+}
+
+
+/* ==================== 16. AI ASSISTANT UI (ai.js と連携) ==================== */
+
+function aiAvailable() { return typeof G.LWAI !== 'undefined'; }
+function aiProvider() { return aiAvailable() ? G.LWAI.aiSettings.provider : 'off'; }
+
+// AIに渡す依存(計算結果)をまとめる。数値は全て決定的エンジンの確定値。
+function buildAIDeps() {
+    const health = getHealth();
+    const state = Object.assign({}, appState, { __monthlyIncome: getMonthlyIncome() });
+    let plan = null;
+    if (appState.preferences) {
+        plan = buildConcretePlan(appState.preferences, appState.riskTolerance.level, getPlanMonthly(), appState.investments);
+    }
+    return { state, health, plan, market: readMarketCache() };
+}
+
+function aiSourceLabel(source) {
+    return { rules: '内蔵ロジック', gemini: 'Gemini', webllm: 'ブラウザ内AI' }[source] || source;
+}
+
+function appendChatMessage(role, text, meta) {
+    const log = document.getElementById('ai-chat-log');
+    if (!log) return null;
+    const div = document.createElement('div');
+    div.className = 'chat-msg chat-' + role;
+    const body = document.createElement('div');
+    body.className = 'chat-bubble';
+    body.textContent = text; // textContent で確実にエスケープ
+    div.appendChild(body);
+    if (meta) {
+        const m = document.createElement('div');
+        m.className = 'chat-meta';
+        m.textContent = meta;
+        div.appendChild(m);
+    }
+    log.appendChild(div);
+    log.scrollTop = log.scrollHeight;
+    return div;
+}
+
+let aiBusy = false;
+async function runAI(taskKey, userMessage) {
+    if (aiBusy) { showToast('AIが応答中です。少しお待ちください。', 'info'); return; }
+    if (!aiAvailable()) { showToast('AIモジュールが読み込まれていません。', 'error'); return; }
+    aiBusy = true;
+
+    if (userMessage) appendChatMessage('user', userMessage);
+    const thinking = appendChatMessage('ai', '考えています…');
+    const setThinking = (t) => { if (thinking) thinking.querySelector('.chat-bubble').textContent = t; };
+
+    try {
+        const deps = buildAIDeps();
+        const res = await G.LWAI.askAI(taskKey, userMessage, deps, (text, progress) => {
+            setThinking(`モデルを準備中… ${Math.round((progress || 0) * 100)}%\n${(text || '').slice(0, 80)}`);
+        });
+        if (thinking) {
+            thinking.querySelector('.chat-bubble').textContent = res.text;
+            const meta = document.createElement('div');
+            meta.className = 'chat-meta';
+            meta.textContent = res.error
+                ? `${aiSourceLabel(res.source)}で応答（AI接続エラー: ${res.error}）`
+                : `${aiSourceLabel(res.source)}による応答・投資助言ではありません`;
+            thinking.appendChild(meta);
+        }
+        if (res.error) showToast('AI接続に失敗したため内蔵ロジックで回答しました。', 'warning', 5000);
+    } catch (e) {
+        setThinking('エラーが発生しました: ' + (e.message || e));
+    } finally {
+        aiBusy = false;
+    }
+}
+
+function renderAIPanel() {
+    const provider = aiProvider();
+    const badge = document.getElementById('ai-provider-badge');
+    if (badge) {
+        const label = { off: '内蔵ロジック（AIオフ）', webllm: 'ブラウザ内AI', gemini: 'Gemini' }[provider];
+        badge.textContent = label;
+        badge.className = 'badge ' + (provider === 'off' ? '' : 'highlight-bg-cyan');
+    }
+    const note = document.getElementById('ai-privacy-note');
+    if (note) {
+        note.textContent = {
+            off: 'AIはオフです。アプリ内蔵の決定的ロジックで回答します（外部送信なし）。',
+            webllm: 'ブラウザ内でAIが動作します。あなたのデータは端末外に送信されません。',
+            gemini: '匿名化した比率・属性のみをGoogleに送信します（金額・氏名は送信しません）。'
+        }[provider];
+    }
+    const log = document.getElementById('ai-chat-log');
+    if (log && !log.children.length) {
+        appendChatMessage('ai', 'こんにちは。あなたの家計状況をもとに、資産運用のご相談にお答えします。下のボタンか、自由入力でお尋ねください。', '内蔵ロジック・投資助言ではありません');
+    }
+}
+
+function openAISettings() {
+    if (!aiAvailable()) return;
+    const s = G.LWAI.aiSettings;
+    const modelOpts = G.LWAI.AI_MODELS.map(m => `<option value="${escapeHTML(m.id)}" ${m.id === s.webllmModel ? 'selected' : ''}>${escapeHTML(m.label)}</option>`).join('');
+    openModal(`
+        <h2 class="mb-2 text-cyan">AIアシスタントの設定</h2>
+        <p class="text-sm text-muted mb-4">どちらも無料です。プライバシーと応答品質のトレードオフが逆になります。</p>
+        <form id="ai-settings-form">
+            <div class="ai-opt-list">
+                <label class="ai-opt"><input type="radio" name="ai-provider" value="off" ${s.provider === 'off' ? 'checked' : ''}>
+                    <span><strong>使わない（既定）</strong><br><span class="text-xs text-muted">アプリ内蔵の決定的ロジックのみ。外部送信は一切なし。</span></span></label>
+                <label class="ai-opt"><input type="radio" name="ai-provider" value="webllm" ${s.provider === 'webllm' ? 'checked' : ''}>
+                    <span><strong>ブラウザ内AI（推奨・最もプライベート）</strong><br><span class="text-xs text-muted">データが端末外に出ません。初回のみモデルをダウンロード（約0.9GB〜）。WebGPU対応のPC推奨。</span></span></label>
+                <label class="ai-opt"><input type="radio" name="ai-provider" value="gemini" ${s.provider === 'gemini' ? 'checked' : ''}>
+                    <span><strong>Gemini（自分のAPIキー）</strong><br><span class="text-xs text-muted">応答品質が高く軽量。Google AI Studio で無料キーを取得できます。</span></span></label>
+            </div>
+
+            <div class="input-group mt-4"><label for="ai-model">ブラウザ内AIのモデル</label><select id="ai-model">${modelOpts}</select></div>
+
+            <div class="input-group mt-3"><label for="ai-gemini-key">Gemini APIキー</label>
+                <input type="password" id="ai-gemini-key" autocomplete="off" value="${escapeHTML(s.geminiKey || '')}" placeholder="AIza...">
+                <p class="text-xs text-muted mt-1">キーはこのブラウザ内にのみ保存されます。</p>
+            </div>
+
+            <div class="ai-consent mt-3">
+                <label class="flex-row gap-2 align-center">
+                    <input type="checkbox" id="ai-consent" ${s.consentExternal ? 'checked' : ''}>
+                    <span class="text-xs">Geminiを使う場合、<strong>匿名化した比率・属性</strong>（年代・貯蓄率・配分など。金額と氏名は除く）がGoogleに送信されることに同意します。無料枠では送信内容がGoogleのサービス改善に利用される場合があります。</span>
+                </label>
+            </div>
+
+            <div class="flex-row gap-2 justify-end mt-4">
+                <button type="button" class="btn btn-outline" data-action="close-modal">キャンセル</button>
+                <button type="submit" class="btn btn-primary">保存</button>
+            </div>
+        </form>
+    `);
+    document.getElementById('ai-settings-form')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const provider = document.querySelector('input[name="ai-provider"]:checked')?.value || 'off';
+        const key = (document.getElementById('ai-gemini-key')?.value || '').trim();
+        const consent = !!document.getElementById('ai-consent')?.checked;
+        if (provider === 'gemini' && !key) { showToast('Gemini APIキーを入力してください。', 'warning'); return; }
+        if (provider === 'gemini' && !consent) { showToast('外部送信への同意にチェックが必要です。', 'warning'); return; }
+        Object.assign(G.LWAI.aiSettings, {
+            provider, geminiKey: key, consentExternal: consent,
+            webllmModel: document.getElementById('ai-model')?.value || G.LWAI.AI_DEFAULTS.webllmModel
+        });
+        G.LWAI.saveAISettings(G.LWAI.aiSettings);
+        closeModal();
+        renderAIPanel();
+        showToast(provider === 'off' ? 'AIをオフにしました。' : 'AI設定を保存しました。', 'success');
+    });
+}
+G.openAISettings = openAISettings;
+G.runAI = runAI;
+
+
 /* ==================== EXPORTS (Node test only) ==================== */
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
@@ -2128,6 +2910,8 @@ if (typeof module !== 'undefined' && module.exports) {
         ASSET_KEYS, MUS, VOLS, CORR, MODEL_PORTFOLIOS,
         buildCovariance, cholesky, portfolioStats, getModelPortfolio, sampleFrontier,
         fireTarget, migrate, determineLifeStage,
-        buildConcretePlan, PLAN_PRODUCTS
+        buildConcretePlan, PLAN_PRODUCTS,
+        assessFinancialHealth, realValue, netExpectedReturn, afterTaxReturn, nisaUsage,
+        NISA_ANNUAL_MAN, NISA_LIFETIME_MAN, TAX_RATE_INVEST
     };
 }

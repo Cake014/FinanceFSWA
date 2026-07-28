@@ -272,6 +272,59 @@ input[type="checkbox"], input[type="radio"] { width: auto; }
 .pref-opt input { width: auto; }
 .pref-opt:hover { background: hsla(190,95%,55%,.08); }
 
+/* Health banner */
+.health-banner { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; border-left: 4px solid var(--accent-cyan); flex-wrap: wrap; }
+.health-banner.critical { border-left-color: var(--accent-red); background: linear-gradient(90deg, hsla(0,78%,63%,.12), hsla(222,28%,14%,.9)); }
+.health-banner.warning { border-left-color: var(--accent-orange); background: linear-gradient(90deg, hsla(30,90%,62%,.12), hsla(222,28%,14%,.9)); }
+.health-banner.ok { border-left-color: var(--accent-green); background: linear-gradient(90deg, hsla(145,65%,55%,.12), hsla(222,28%,14%,.9)); }
+.health-score-wrap { text-align: center; min-width: 74px; }
+.health-score-num { font-size: 1.9rem; font-weight: 700; line-height: 1; }
+.health-score-label { font-size: .68rem; color: var(--text-muted); }
+.health-body { flex: 1; min-width: 200px; }
+.health-stage-title { font-weight: 700; font-size: 1.02rem; }
+.health-detail { font-size: .85rem; color: var(--text-muted); margin: .15rem 0; }
+.health-invest { font-size: .85rem; }
+
+/* Market panel */
+.market-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: .75rem; }
+.market-item { background: hsla(0,0%,0%,.22); border-radius: 10px; padding: .6rem .75rem; }
+.market-label { font-size: .72rem; color: var(--text-muted); }
+.market-value { font-size: 1.2rem; font-weight: 700; }
+.market-chg { font-size: .78rem; font-weight: 600; }
+
+/* Tasks */
+.tasks-list { display: flex; flex-direction: column; gap: .5rem; }
+.task-card { padding: .8rem 1rem; }
+.task-card.done { opacity: .55; }
+.task-card.done .task-title { text-decoration: line-through; }
+.task-card.overdue { border-left: 3px solid var(--accent-red); }
+.task-main { display: flex; align-items: flex-start; gap: .75rem; }
+.task-body { flex: 1; min-width: 0; }
+.task-head { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.task-title { font-weight: 600; cursor: pointer; }
+.prio { font-size: .68rem; padding: .1rem .45rem; border-radius: 999px; font-weight: 700; }
+.prio-1 { background: hsla(0,78%,63%,.22); color: var(--accent-red); }
+.prio-2 { background: hsla(30,90%,62%,.22); color: var(--accent-orange); }
+.prio-3 { background: hsla(0,0%,100%,.1); color: var(--text-muted); }
+.task-meta { display: flex; gap: .75rem; flex-wrap: wrap; font-size: .75rem; color: var(--text-muted); margin-top: .2rem; }
+.task-detail summary { font-size: .75rem; color: var(--accent-cyan); cursor: pointer; margin-top: .35rem; }
+
+/* AI Advisor */
+.ai-chat-log { max-height: 460px; overflow-y: auto; display: flex; flex-direction: column; gap: .75rem; padding-right: .25rem; }
+.chat-msg { display: flex; flex-direction: column; max-width: 88%; }
+.chat-user { align-self: flex-end; align-items: flex-end; }
+.chat-ai { align-self: flex-start; }
+.chat-bubble { padding: .7rem .9rem; border-radius: 12px; font-size: .9rem; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+.chat-user .chat-bubble { background: hsla(190,95%,55%,.18); border: 1px solid hsla(190,95%,55%,.3); }
+.chat-ai .chat-bubble { background: hsla(0,0%,100%,.05); border: 1px solid var(--panel-border); }
+.chat-meta { font-size: .68rem; color: var(--text-muted); margin-top: .25rem; }
+.ai-quick-actions .btn { font-size: .78rem; }
+.ai-opt-list { display: flex; flex-direction: column; gap: .5rem; }
+.ai-opt { display: flex; gap: .6rem; align-items: flex-start; padding: .7rem .8rem; border: 1px solid var(--panel-border-strong); border-radius: 10px; cursor: pointer; font-size: .88rem; }
+.ai-opt:hover { border-color: var(--accent-cyan); }
+.ai-opt input { width: auto; margin-top: .2rem; }
+.ai-consent { background: hsla(30,90%,62%,.1); border-radius: 8px; padding: .6rem .7rem; }
+
 /* Responsive */
 @media (max-width: 960px) {
     .app-container { grid-template-columns: 1fr; }
